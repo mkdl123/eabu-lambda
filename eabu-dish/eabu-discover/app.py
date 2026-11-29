@@ -14,7 +14,8 @@ Monday run (scheduled event):
 Area run (that payload) saves up to about 36 cards for the week:
   - Top-rated places (Claude, MODEL, with web search): EAT_PLACES restaurants/cafes, plus
     LIFESTYLE_PER_TOPIC places for each Lifestyle topic (LIFESTYLE_TOPICS: fitness, yoga,
-    beauty, pets and dog parks, all every week; dog parks since 2026-11-26). A place is kept only if Claude saw a
+    beauty, pets and dog parks, all every week; dog parks since 2026-11-26) and for Household
+    and Transport (SERVICE_TOPICS, category live / move, since 2026-11-28). A place is kept only if Claude saw a
     rating of at least MIN_RATING with enough reviews on a specific https page, it passes the
     content filter, and it wasn't shown in the last SKIP_DAYS days, so each week brings a
     different set.
@@ -29,7 +30,7 @@ Table rows (eabu-discovered, key areaZip + ID):
   ID 0                  the area: centre ZIP, member ZIPs, weekOf, shownPlaces {name key: epoch}
   ID yyyymmdd*100 + n   one card of the week starting yyyymmdd (Monday, UTC)
 
-Card fields: category (eat | lifestyle), topic, kind (place | event), plus the 1.7 fields
+Card fields: category (eat | lifestyle | live | move), topic, kind (place | event), plus the 1.7 fields
 (headline, place, addressOrArea, what, when, whyNew, sourceUrl, sourceSite, sourceDate) so older
 app builds still show eat places sensibly.
 
@@ -80,9 +81,9 @@ MAX_EVENTS = 4
 EVENT_DAYS = 7
 MIN_RATING = 3.0
 MIN_REVIEWS = {"eat": 50, "lifestyle": 15}   # small studios and vets have fewer reviews
-TOPIC_MIN_REVIEWS = {"dogparks": 5}          # public parks get far fewer reviews than businesses
-MAX_SEARCHES = 30
-MAX_FETCHES = 16
+TOPIC_MIN_REVIEWS = {"dogparks": 5, "household": 10, "transport": 10}  # parks and tradespeople get fewer reviews
+MAX_SEARCHES = 36
+MAX_FETCHES = 20
 MAX_PER_SOURCE = 3      # a "best yoga near X" list page may back a few places
 EXPIRE_DAYS = 8
 AREA_ROW = 0
@@ -97,6 +98,13 @@ LIFESTYLE_TOPICS = [
     ("pets", "veterinarians, pet groomers, dog daycare and pet boarding"),
     ("dogparks", "dog parks and off-leash dog areas (public parks count; fenced areas preferred)"),
 ]
+# Household help and transport (2026-11-28): eabu's Live and Move categories. Cards carry that
+# category; GET /discovered sends them only to app builds that know them (?v=3).
+SERVICE_TOPICS = [
+    ("household", "home services: house cleaning services, plumbers, electricians, handymen, painters and lawn care"),
+    ("transport", "moving companies, taxi and car services, airport shuttles and couriers (no Uber or Lyft)"),
+]
+TOPIC_CATEGORY = {"eat": "eat", "household": "live", "transport": "move"}   # anything else is lifestyle
 EAT_WHAT = ("restaurants of different cuisines (sit-down or takeout), with at most one cafe, bakery "
             "or dessert shop")
 
@@ -111,6 +119,8 @@ PHOTO_KEYS = {
     "beauty": ["salon", "barber", "nails", "spa"],
     "pets": ["vet", "groomer", "pet"],
     "dogparks": ["pet"],
+    "household": ["cleaning", "plumber", "electrician", "handyman", "painting", "yardwork"],
+    "transport": ["movers", "rides", "delivery"],
 }
 ALL_PHOTO_KEYS = sorted({k for keys in PHOTO_KEYS.values() for k in keys})
 
@@ -126,7 +136,7 @@ SAVE_TOOL = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "topic": {"type": "string", "enum": ["eat"] + [t for t, _ in LIFESTYLE_TOPICS]},
+                        "topic": {"type": "string", "enum": ["eat"] + [t for t, _ in LIFESTYLE_TOPICS + SERVICE_TOPICS]},
                         "name": {"type": "string", "description": "The business name"},
                         "place_type": {"type": "string", "description": "Short type, e.g. 'Thai restaurant', 'Yoga studio', 'Veterinarian'"},
                         "address_or_area": {"type": "string", "description": "Street address with number, town and state, e.g. '119 E Sellers Ave, Ridley Park, PA'; only the town if no street address is shown"},
@@ -139,7 +149,9 @@ SAVE_TOOL = {
                                   "description": "The closest picture for the card: for eat the cuisine or kind of place "
                                                  "('restaurant' if none fits); fitness gym/yoga/boxing/cycling/swim; "
                                                  "yoga yoga; beauty salon/barber/nails/spa; pets vet/groomer/pet; "
-                                                 "dogparks pet"},
+                                                 "dogparks pet; household cleaning/plumber/electrician/"
+                                                 "handyman/painting/yardwork (lawn care); transport movers/"
+                                                 "rides (taxi, car service, shuttle)/delivery (courier)"},
                         "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
                     },
                     "required": ["topic", "name", "place_type", "photo", "address_or_area", "what", "rating",
@@ -172,6 +184,9 @@ Rules:
 - Dog parks are usually public parks rather than businesses: the independent-business and chain rule doesn't
   apply to them. Give the park's street address or entrance, and say in "what" whether it is fenced, has
   separate areas for small and large dogs, water or shade, when the page shows it.
+- household and transport are local service businesses (cleaners, plumbers, movers, car services), often
+  without a storefront: give the town if no street address is shown. Their rating can come from the
+  business's own Yelp, Angi, Thumbtack or BBB profile page; never pick a lead-generation site itself.
 - Spread your picks across the area, not all on one street, and across different kinds within a category.
 - Write descriptions in your own words; don't copy review text. No prices or promises you didn't see.
 - Give each place's street address when the page shows it (it puts the place on the app's map).
@@ -220,8 +235,9 @@ def week_start(today=None):
 
 
 def topics_for_week(week):
-    """This week's Lifestyle topics: all of them every week (until 2026-11-23 they alternated two by two)."""
-    return list(LIFESTYLE_TOPICS)
+    """This week's topics besides eat: every Lifestyle topic plus Household and Transport, every week
+    (until 2026-11-23 the Lifestyle ones alternated two by two)."""
+    return list(LIFESTYLE_TOPICS) + list(SERVICE_TOPICS)
 
 
 def active_zip_counts(now=None):
@@ -439,7 +455,7 @@ def check_places(places, topics, recent=(), today=None):
         topic = p.get("topic")
         if topic not in caps or per_topic.get(topic, 0) >= caps[topic]:
             continue
-        category = "eat" if topic == "eat" else "lifestyle"
+        category = TOPIC_CATEGORY.get(topic, "lifestyle")
         rating = _rating(p.get("rating"))
         try:
             count = int(p.get("rating_count"))

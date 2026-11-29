@@ -8,7 +8,8 @@ parse_query turns the typed text into terms from a fixed vocabulary (TERMS) plus
 which are matched literally:
   - "broad" terms (food, restaurant, eat...) mean a whole category, and are dropped when anything
     more specific is asked for ("italian food" = italian, not every restaurant);
-  - "topic" terms (fitness, yoga, beauty, pets, dog parks, events) mean a whole Discovered topic;
+  - "topic" terms (fitness, yoga, beauty, pets, dog parks, household, transport, events) mean a whole
+    Discovered topic;
   - "specific" terms (a cuisine, barber, nails, vet...) match the card's text or stock photo within
     their topic, and the post's title/description within their categories.
 A card or post matches when it meets at least one term; more terms met rank it higher.
@@ -106,24 +107,29 @@ TERMS = [
      ["dog daycare", "daycare", "boarding", "kennel", "pet sitting", "pet sitter", "dog walker", "dog walking"]),
     ("dogparks", TOPIC, ("dogparks",), LIFESTYLE + ("live",), "dog parks",
      ["dog park", "dog run", "off leash", "off-leash", "bark park", "dog beach"]),
-    # Household help and transport: eabu posts only (Live / Move categories); Discovered has no such
-    # topics, so no cards (adding them would mean more Monday searches, i.e. more cost).
-    ("cleaning", SPECIFIC, (), ("live",), "cleaning services",
+    # Household help and transport: eabu posts (Live / Move categories) and, since 2026-11-28, the
+    # Discovered household / transport topics. Tradespeople match Discovered cards; childcare, tutors
+    # and the like stay posts only (the Monday run doesn't look for them).
+    ("household", TOPIC, ("household",), ("live",), "household help",
+     ["household", "household help", "household services", "home services", "home repair", "home improvement"]),
+    ("transport", TOPIC, ("transport",), ("move",), "transport",
+     ["transport", "transportation", "car service", "shuttle"]),
+    ("cleaning", SPECIFIC, ("household",), ("live",), "cleaning services",
      ["cleaning", "cleaner", "house cleaning", "home cleaning", "cleaning service", "deep clean", "deep cleaning",
       "maid", "housekeeping", "housekeeper", "janitorial", "carpet cleaning", "move out cleaning",
       "kaamwali", "kaam wali"]),
-    ("plumber", SPECIFIC, (), ("live",), "plumbers",
+    ("plumber", SPECIFIC, ("household",), ("live",), "plumbers",
      ["plumber", "plumer", "plumbing", "leak", "leaking", "drain", "clogged", "pipe", "water heater", "toilet repair"]),
-    ("electrician", SPECIFIC, (), ("live",), "electricians",
+    ("electrician", SPECIFIC, ("household",), ("live",), "electricians",
      ["electrician", "electrical", "wiring", "electric repair", "light fixture"]),
-    ("handyman", SPECIFIC, (), ("live",), "handymen and repairs",
+    ("handyman", SPECIFIC, ("household",), ("live",), "handymen and repairs",
      ["handyman", "handy man", "repair", "repairs", "fix", "fixing", "assembly", "furniture assembly",
       "mounting", "tv mounting", "carpenter", "carpentry", "appliance repair", "ac repair"]),
-    ("painting", SPECIFIC, (), ("live",), "painters", ["painter", "painting", "house painting", "wall painting"]),
-    ("yardwork", SPECIFIC, (), ("live",), "lawn care and gardening",
+    ("painting", SPECIFIC, ("household",), ("live",), "painters", ["painter", "painting", "house painting", "wall painting"]),
+    ("yardwork", SPECIFIC, ("household",), ("live",), "lawn care and gardening",
      ["lawn", "lawn care", "mowing", "gardener", "gardening", "landscaping", "yard work", "snow removal",
       "leaf removal", "mali"]),
-    ("pestcontrol", SPECIFIC, (), ("live",), "pest control", ["pest control", "exterminator", "termite", "bed bug"]),
+    ("pestcontrol", SPECIFIC, ("household",), ("live",), "pest control", ["pest control", "exterminator", "termite", "bed bug"]),
     ("laundry", SPECIFIC, (), ("live",), "laundry and ironing",
      ["laundry", "ironing", "dry cleaning", "wash and fold", "dhobi", "press wala"]),
     ("childcare", SPECIFIC, (), ("live",), "babysitters and nannies",
@@ -134,13 +140,13 @@ TERMS = [
      ["tutor", "tutoring", "tuition", "homework help", "lesson", "music lesson", "piano", "guitar", "coaching",
       "math", "sat prep", "language class"]),
     ("cook", SPECIFIC, (), ("live", "eat"), "personal cooks", ["cook", "personal chef", "private chef", "chef"]),
-    ("movers", SPECIFIC, (), ("move",), "movers",
+    ("movers", SPECIFIC, ("transport",), ("move",), "movers",
      ["mover", "moving", "packers", "packers and movers", "moving help", "relocation", "haul", "hauling",
       "junk removal", "truck"]),
-    ("rides", SPECIFIC, (), ("move",), "rides and drivers",
+    ("rides", SPECIFIC, ("transport",), ("move",), "rides and drivers",
      ["ride", "rides", "driver", "taxi", "cab", "airport", "airport ride", "airport pickup", "chauffeur",
       "carpool", "car pool", "drop off", "pickup", "pick up", "auto rickshaw", "rickshaw"]),
-    ("delivery", SPECIFIC, (), ("move",), "delivery and errands",
+    ("delivery", SPECIFIC, ("transport",), ("move",), "delivery and errands",
      ["delivery", "deliver", "courier", "errand", "errands", "grocery delivery"]),
     ("events", TOPIC, ("events",), (), "events",
      ["event", "concert", "live music", "music", "theatre", "theater", "comedy", "things to do",

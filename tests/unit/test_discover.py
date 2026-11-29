@@ -112,7 +112,8 @@ def test_all_lifestyle_topics_every_week():
     fn = load("eabu-discover")
     from datetime import timedelta
     for days in (0, 7):
-        assert [t for t, _ in fn.topics_for_week(TODAY + timedelta(days=days))] == ["fitness", "yoga", "beauty", "pets", "dogparks"]
+        assert [t for t, _ in fn.topics_for_week(TODAY + timedelta(days=days))] == [
+            "fitness", "yoga", "beauty", "pets", "dogparks", "household", "transport"]
     assert (fn.EAT_PLACES, fn.LIFESTYLE_PER_TOPIC, fn.SKIP_DAYS) == (12, 5, 14)
 
 
@@ -133,6 +134,27 @@ def test_dog_parks_need_fewer_reviews_and_use_the_pet_photo():
     assert "- dogparks: up to 5 dog parks" in ask and "(at least 5 reviews)" in ask
     assert "- pets: up to 5 veterinarians, pet groomers, dog daycare and pet boarding (at least 15 reviews)" in ask
     assert "Dog parks are usually public parks" in fn.SYSTEM
+
+
+def test_household_and_transport_places_are_live_and_move_cards():
+    fn = load("eabu-discover")
+    topics = fn.topics_for_week(TODAY)
+    kept = fn.check_places([
+        place(name="Sparkle Cleaners", topic="household", place_type="House cleaning service", photo="cleaning",
+              rating_count=12, address_or_area="Media, PA", source_url="https://www.yelp.com/biz/sparkle"),
+        place(name="Ridley Movers", topic="transport", place_type="Moving company", photo="movers",
+              rating_count=40, source_url="https://www.yelp.com/biz/ridley-movers"),
+        place(name="Few Reviews Plumbing", topic="household", photo="plumber", rating_count=4,
+              source_url="https://www.yelp.com/biz/few"),
+        place(name="Wrong Photo Cab", topic="transport", photo="vet", rating_count=30,
+              source_url="https://www.yelp.com/biz/cab"),
+    ], topics)
+    assert {k["name"]: (k["category"], k["photo"]) for k in kept} == {
+        "Sparkle Cleaners": ("live", "cleaning"), "Ridley Movers": ("move", "movers"), "Wrong Photo Cab": ("move", "")}
+    ask = fn.build_ask("19060", topics, [], TODAY)
+    assert "- household: up to 5 home services: house cleaning services, plumbers" in ask
+    assert "- transport: up to 5 moving companies" in ask and ask.count("(at least 10 reviews)") == 2
+    assert "household" in fn.SAVE_TOOL["input_schema"]["properties"]["places"]["items"]["properties"]["topic"]["enum"]
 
 
 def test_place_card_keeps_the_fields_older_builds_show():
@@ -253,6 +275,10 @@ def test_get_discovered_returns_the_callers_area():
                          "category": "lifestyle", "kind": "event", "eventDate": "2020-01-01"})
     table.put_item(Item={"areaZip": "19060", "ID": 2026112307, "headline": "Diner", "expiresAt": future, "weekOf": "2026-11-23",
                          "category": "eat", "kind": "place"})
+    table.put_item(Item={"areaZip": "19060", "ID": 2026112308, "headline": "Cleaners", "expiresAt": future, "weekOf": "2026-11-23",
+                         "category": "live", "topic": "household", "kind": "place"})
+    table.put_item(Item={"areaZip": "19060", "ID": 2026112309, "headline": "Movers", "expiresAt": future, "weekOf": "2026-11-23",
+                         "category": "move", "topic": "transport", "kind": "place"})
     fn = load("eabu-discovered")
     fn._cache = None
     started = []
@@ -269,6 +295,8 @@ def test_get_discovered_returns_the_callers_area():
     assert status == 200 and [i["headline"] for i in body["Items"]] == ["First", "Second", "Diner"]
     v2 = get("19033", v="2")[1]["Items"]   # 1.8: places + upcoming events, never a past one
     assert [i["headline"] for i in v2] == ["First", "Second", "Gym", "Concert", "Diner"]
+    v3 = get("19033", v="3")[1]["Items"]   # 2.4: also Household and Transport
+    assert [i["headline"] for i in v3] == ["First", "Second", "Gym", "Concert", "Diner", "Cleaners", "Movers"]
     assert v2[2]["rating"] == "4.7" and v2[2]["ratingCount"] == "120" and v2[0]["category"] == ""
     assert body["areaZip"] == "19060" and body["weekOf"] == "2026-11-23" and body["Items"][0]["ID"] == "2026112301"
     assert get("19063")[1]["areaZip"] == "19060"     # Media: not a member, but within 25 miles

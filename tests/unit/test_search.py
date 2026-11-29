@@ -227,4 +227,20 @@ def test_household_posts_match_their_category():
     assert rank("movers") == ["Two movers with a truck"]
     assert rank("tv mounting") == ["Handyman"]
     assert rank("ride to the airport") == ["Airport rides"]
-    assert names("movers") == []                         # no Discovered cards for these
+    assert names("movers") == []                         # no Household/Transport cards in CARDS
+
+
+def test_household_and_transport_cards_match():
+    cards = CARDS + [
+        card("Sparkle Cleaners", "household", "House cleaning service", "Deep cleans and move-outs.", photo="cleaning"),
+        card("Pipe Pros", "household", "Plumber", "Leaks and water heaters.", photo="plumber"),
+        card("Ridley Movers", "transport", "Moving company", "Local and long-distance moves.", photo="movers"),
+        card("Main Line Car Service", "transport", "Car service", "Airport rides to PHL.", photo="rides"),
+    ]
+    assert names("household help", cards) == ["Sparkle Cleaners", "Pipe Pros"]
+    assert names("transport", cards) == ["Ridley Movers", "Main Line Car Service"]
+    assert names("plumber", cards) == ["Pipe Pros"]
+    assert names("house cleaning", cards) == ["Sparkle Cleaners"]
+    assert names("movers near me", cards) == ["Ridley Movers"]
+    assert names("taxi to the airport", cards) == ["Main Line Car Service"]
+    assert names("tutor", cards) == []                    # posts only

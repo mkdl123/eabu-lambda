@@ -1,4 +1,4 @@
-"""GET /discovered?zip=12345[&v=2] - this week's "Discovered near you" cards for the caller's area.
+"""GET /discovered?zip=12345[&v=3] - this week's "Discovered near you" cards for the caller's area.
 
 Signed in only. The area is one whose member ZIPs include ?zip or whose centre is within
 AREA_MILES, preferring one with current finds, then the nearest. Finds come from the weekly
@@ -17,9 +17,11 @@ or who searched), which the Monday run uses to pick what to look for.
 GET /guest/discovered?zip=&v=2 is the same for guests (public route, no sign-in; rate limited
 per IP address).
 
-Cards are top-rated places (category eat or lifestyle) and Ticketmaster events (lifestyle,
-kind event; hidden once their day has passed, US Eastern). Without ?v=2 (app 1.7) only eat places
-and the older news finds come back, since that build only knows food cards.
+Cards are top-rated places (category eat, lifestyle, live = Household or move = Transport) and
+Ticketmaster events (lifestyle, kind event; hidden once their day has passed, US Eastern). What an
+app build gets depends on ?v: none (app 1.7) only eat places and the older news finds; v=2 also
+Lifestyle places and events; v=3 (2.4+) also Household and Transport places, which older builds
+would show as Lifestyle with a gym photo.
 
 Response: {"areaZip", "weekOf", "pending", "Items": [{ID, areaZip, category, topic, kind, headline,
            place, addressOrArea, what, when, whyNew, sourceUrl, sourceSite, sourceDate, placeType,
@@ -98,14 +100,17 @@ def _today_eastern(now):
 
 
 def for_client(items, version, now):
-    """What this app build can show: v2 gets every card except past events; older builds get food
-    places only (rows without a category are the older news finds, which are food too)."""
+    """What this app build can show: v3 gets every card except past events; v2 not Household or
+    Transport (live / move); older builds food places only (rows without a category are the older
+    news finds, which are food too)."""
     today = _today_eastern(now)
     out = []
     for f in items:
         if f.get("kind") == "event" and str(f.get("eventDate") or "") < today:
             continue
         if version < 2 and (f.get("category") not in (None, "eat") or f.get("kind") == "event"):
+            continue
+        if version < 3 and f.get("category") in ("live", "move"):
             continue
         out.append(f)
     return out
