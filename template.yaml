@@ -233,6 +233,11 @@ Parameters:
     Default: admin@eabu.net
     Description: Where content reports (POST /report) are emailed for review. Must be an @eabu.net address while SES is in the sandbox.
 
+  SignupEmail:
+    Type: String
+    Default: admin@eabu.net
+    Description: Where an email goes each time someone finishes signing up (eabu-signup-notify). Empty turns it off.
+
   BlockedEmailsTableName:
     Type: String
     Default: eabu-blocked-emails
@@ -471,6 +476,38 @@ Resources:
     Properties:
       Action: lambda:InvokeFunction
       FunctionName: !GetAtt EabuPreSignupFunction.Arn
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:cognito-idp:${Region}:${AWS::AccountId}:userpool/${UserPoolId}'
+
+  # Cognito post confirmation trigger (no API route): emails SignupEmail when someone finishes
+  # signing up. Attached by scripts/attach-pre-signup-trigger.py --trigger post-confirmation.
+  EabuSignupNotifyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: eabu-dish/eabu-signup-notify
+      Handler: app.lambda_handler
+      Environment:
+        Variables:
+          SIGNUP_EMAIL: !Ref SignupEmail
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow   # who invited them (ref# row from eabu-pre-signup)
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${PostCreditsTableName}'
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:ses:${Region}:${AWS::AccountId}:identity/eabu.net'
+
+  EabuSignupNotifyCognitoPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !GetAtt EabuSignupNotifyFunction.Arn
       Principal: cognito-idp.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:cognito-idp:${Region}:${AWS::AccountId}:userpool/${UserPoolId}'
 
