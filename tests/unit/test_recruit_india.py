@@ -15,7 +15,7 @@ def load():
 
 
 def args(**kw):
-    base = dict(city=None, pin=None, lat=None, lng=None, km=15, category="catering", crawl=False)
+    base = dict(city=None, pin=None, lat=None, lng=None, km=15, category="catering", crawl=False, name=None, min_confidence=0.8)
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -58,3 +58,22 @@ def test_find_filters_and_writes_pin(tmp_path, monkeypatch):
     out = list(csv.DictReader(open(next(tmp_path.glob("in-bengaluru-catering-*.csv")))))
     assert [r["name"] for r in out] == ["Amma Tiffins"]
     assert out[0]["pin"] == "560001" and out[0]["eabu"] == "Eat"
+
+
+def test_name_filter_includes_restaurants_named_tiffin(tmp_path, monkeypatch):
+    m = load()
+    monkeypatch.setattr(m.recruit, "OUT_DIR", str(tmp_path))
+    near = (12.976, 77.606, None)
+    rows = [
+        ("a", "Annapurna Tiffins", "indian_restaurant", "open", 0.9, ["1"], [], [], "", "", "", "", *near),
+        ("b", "Raju Dabbawala Service", "food_delivery_service", "open", 0.9, ["2"], [], [], "", "", "", "", *near),
+        ("c", "Sri Home-Food Kitchen", "caterer", "open", 0.9, ["3"], [], [], "", "", "", "", *near),
+        ("d", "Big Caterers", "caterer", "open", 0.9, ["4"], [], [], "", "", "", "", *near),
+        ("e", "Tiffin Tailors", "sewing_and_alterations", "open", 0.9, ["5"], [], [], "", "", "", "", *near),
+        ("f", "Message Cafe", "cafe", "open", 0.9, ["6"], [], [], "", "", "", "", *near),
+    ]
+    monkeypatch.setattr(m.recruit, "area_places", lambda *a: (rows, "test"))
+    m.find(args(city="bengaluru", category=None, name="tiffin, dabba ,home food,mess"))
+    out = list(csv.DictReader(open(next(tmp_path.glob("in-bengaluru-catering-tiffin-*.csv")))))
+    assert sorted(r["name"] for r in out) == ["Annapurna Tiffins", "Raju Dabbawala Service", "Sri Home-Food Kitchen"]
+    assert {r["eabu"] for r in out} == {"Eat"}

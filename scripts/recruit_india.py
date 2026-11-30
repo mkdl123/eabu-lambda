@@ -11,13 +11,21 @@ decide separately how to contact anyone on it.
     python3 scripts/recruit_india.py find --city bengaluru --category all --km 15 --crawl
     python3 scripts/recruit_india.py find --pin 560034 --category beauty
     python3 scripts/recruit_india.py find --pin 560034 --lat 12.935 --lng 77.624 --category catering
+    python3 scripts/recruit_india.py find --city mumbai --name "tiffin,dabba,mess,home food,meals" --km 25
+
+--name keeps only businesses whose name contains one of the words (comma-separated, any case,
+whole words; "Tiffins" and "Dabbawala" match too). With food words it also looks at restaurants, where many
+tiffin services are listed; --category is then optional (catering by default).
+
+India's map data marks no place "open", so places need confidence 0.8+ (as in the US) unless
+--min-confidence is lower; the script says how many it left out. 0.5 is a fair middle ground.
     python3 scripts/recruit_india.py types --city bengaluru       # Overture types found there
 
 Why a city or a lat/lng: the bundled PIN centroids (in_pin_centroids.csv) are district-level, so
 99 of Bengaluru's 109 PINs share one point near the airport, about 28 km from the centre. --pin
 alone warns when its point is shared like that; give --lat/--lng (or --city) to search the right place.
 
-Output: recruit/in-<city or PIN>-<category>-<date>.csv (gitignored: other businesses' contact details).
+Output: recruit/in-<city or PIN>-<category>[-<first name word>]-<date>.csv (gitignored: other businesses' contact details).
 """
 import argparse
 import csv
@@ -55,6 +63,24 @@ CITY_ALIASES = {"bangalore": "bengaluru", "bangaluru": "bengaluru", "bombay": "m
 INDIA_EXTRA = {"catering": ["bakery", "dessert_shop", "patisserie_cake_shop"]}
 CATEGORIES = {c: types + INDIA_EXTRA.get(c, []) for c, types in recruit.CATEGORIES.items()}
 PIN_RE = re.compile(r"[1-9]\d{5}")
+# With --name, catering also searches these: many tiffin services and messes are listed as restaurants.
+NAME_FOOD_TYPES = {"restaurant", "indian_restaurant", "fast_food_restaurant", "vegetarian_restaurant",
+                   "food_and_drink", "food_stand", "food_court", "cafe", "cafeteria", "diner",
+                   "home_cooking", "food", "breakfast_and_brunch_restaurant"}
+
+
+def name_matcher(value):
+    """Regex for --name words, or None. "home food" matches "Home Food" and "home-food"."""
+    words = [" ".join(w.split()) for w in (value or "").split(",") if w.strip()]
+    if not words:
+        return None
+    parts = [r"[\s\-]+".join(map(re.escape, w.split())) for w in words]
+    # whole words, plus plurals and -wala: "Tiffins", "Dabbawala", but "mess" never matches "Message"
+    return re.compile(r"\b(?:" + "|".join(parts) + r")(?:s|es|wala|walla|wallah|wale)?\b", re.I)
+
+
+def is_food_type(tax):
+    return tax in NAME_FOOD_TYPES or tax.endswith("_restaurant")
 
 
 def norm_pin(value):
@@ -113,17 +139,26 @@ def places(args):
 
 def find(args):
     lat, lng, label, rows, release = places(args)
-    cats = list(CATEGORIES) if args.category == "all" else [args.category]
+    match = name_matcher(getattr(args, "name", None))
+    category = args.category or "catering"
+    cats = list(CATEGORIES) if category == "all" else [category]
     tax_to_cat = {t: c for c in cats for t in CATEGORIES[c]}
 
-    seen, out = set(), []
+    seen, out, low_conf = set(), [], 0
     for (pid, name, tax, status, conf, phones, websites, emails, street, city, region, pzip,
          plat, plng, brand) in rows:
-        if tax not in tax_to_cat or brand:
+        if brand or not name:
+            continue
+        if match and not match.search(name):
+            continue
+        # with --name, a restaurant named "... Tiffin" counts too, as catering (Eat)
+        restaurant = bool(match) and "catering" in cats and is_food_type(tax or "")
+        if tax not in tax_to_cat and not restaurant:
             continue
         if status in ("permanently_closed", "temporarily_closed"):
             continue
-        if status != "open" and (conf or 0) < recruit.MIN_CONFIDENCE_UNKNOWN_STATUS:
+        if status != "open" and (conf or 0) < args.min_confidence:
+            low_conf += 1
             continue
         km = recruit.miles(lat, lng, plat, plng) * KM_PER_MILE
         if km > args.km:
@@ -135,7 +170,7 @@ def find(args):
         if not name or key in seen:
             continue
         seen.add(key)
-        cat = tax_to_cat[tax]
+        cat = tax_to_cat.get(tax, "catering")
         out.append({"name": name, "category": cat, "eabu": recruit.EABU_CATEGORY[cat], "type": tax,
                     "email": email, "email_from": "overture" if email else "", "phone": phone,
                     "website": website, "street": street or "", "city": city or "",
@@ -155,7 +190,11 @@ def find(args):
 
     out.sort(key=lambda r: (r["email"] == "", r["category"], r["km"]))
     os.makedirs(recruit.OUT_DIR, exist_ok=True)
-    path = os.path.join(recruit.OUT_DIR, f"in-{label}-{args.category}-{date.today()}.csv")
+    suffix = ""
+    if match:
+        first = re.sub(r"[^a-z0-9]+", "", args.name.split(",")[0].lower())
+        suffix = f"-{first}" if first else ""
+    path = os.path.join(recruit.OUT_DIR, f"in-{label}-{category}{suffix}-{date.today()}.csv")
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(out[0].keys()) if out else ["name"])
         w.writeheader()
@@ -170,6 +209,9 @@ def find(args):
         e = sum(1 for r in out if r["category"] == c and r["email"])
         print(f"  {c:<10} {by_cat[c]:>4} businesses, {e:>4} with email")
     print(f"saved {path}")
+    if low_conf:
+        print(f"{low_conf} more matched but the map data is less sure they exist (confidence below "
+              f"{args.min_confidence}); a lower --min-confidence includes them")
 
 
 def types(args):
@@ -198,13 +240,20 @@ def main():
 
     f = sub.add_parser("find", help="find businesses and save a CSV to review")
     where(f)
-    f.add_argument("--category", required=True, choices=list(CATEGORIES) + ["all"])
+    f.add_argument("--category", choices=list(CATEGORIES) + ["all"],
+                   help="required unless --name is given (then catering)")
+    f.add_argument("--min-confidence", type=float, default=recruit.MIN_CONFIDENCE_UNKNOWN_STATUS,
+                   help="keep places down to this map-data confidence (default 0.8; India data is "
+                        "often lower, try 0.5)")
+    f.add_argument("--name", help='keep names containing one of these words, e.g. "tiffin,dabba,mess,home food"')
     f.add_argument("--crawl", action="store_true",
                    help="visit websites: find missing emails, drop dead sites (slower)")
     t = sub.add_parser("types", help="most common Overture types in the area")
     where(t)
     t.add_argument("--top", type=int, default=60)
     args = p.parse_args()
+    if args.cmd == "find" and not args.category and not args.name:
+        p.error("find needs --category (or --name)")
     if getattr(args, "lat", None) is not None and getattr(args, "lng", None) is None:
         p.error("--lat needs --lng")
     if args.cmd == "cities":
