@@ -54,18 +54,24 @@ def balance(user):
     return helpers.post_credit_balance(user)
 
 
+def invites(user, tables):
+    return int((tables["post-credits"].get_item(Key={"userId": user}).get("Item") or {}).get("invitesTotal") or 0)
+
+
 @mock_aws
-def test_invited_user_and_inviter_both_get_five_posts_once():
+def test_invite_counts_once_and_gives_no_posts():
     tables, pool = setup()
     sign_up(pool, "bob", invited_by=" alice ")  # the real pool also ignores case
     ref = tables["post-credits"].get_item(Key={"userId": "ref#bob"})["Item"]
     assert ref["invitedBy"] == "alice" and "bob" not in ref["emailHash"]
 
-    assert first_post("bob")["referralPosts"] == 5, "a buyer request counts"
-    assert balance("bob") == 5 and balance("alice") == 5
-    assert "referralPosts" not in first_post("bob", "provider"), "only the first post"
-    assert balance("alice") == 5
-    assert "referralPosts" not in first_post("alice", "provider"), "people nobody invited"
+    assert "referralPosts" not in first_post("bob"), "no post reward (2026-11-30); a buyer request counts"
+    assert balance("bob") == 0 and balance("alice") == 0
+    assert invites("alice", tables) == 1
+    first_post("bob", "provider")
+    assert invites("alice", tables) == 1, "only the first post counts"
+    first_post("alice", "provider")
+    assert invites("alice", tables) == 1
 
 
 @mock_aws
@@ -80,21 +86,21 @@ def test_bad_invited_by_is_refused_with_a_message():
 
 
 @mock_aws
-def test_one_reward_per_email_and_monthly_cap(monkeypatch):
+def test_one_count_per_email_and_monthly_cap(monkeypatch):
     tables, pool = setup()
     sign_up(pool, "bob", invited_by="alice", email="Bob@example.com")
     first_post("bob")
     # Bob deletes his account and signs up again as bob2 with the same email: no second reward.
     sign_up(pool, "bob2", invited_by="alice", email="bob@example.com")
-    assert "referralPosts" not in first_post("bob2")
-    assert balance("bob2") == 0 and balance("alice") == 5
+    first_post("bob2")
+    assert invites("alice", tables) == 1
 
     monkeypatch.setattr(helpers, "REFERRAL_MONTHLY_CAP", 2)
-    sign_up(pool, "carol", invited_by="alice")
-    assert first_post("carol")["referralPosts"] == 5
-    sign_up(pool, "dan", invited_by="alice")
-    assert first_post("dan")["referralPosts"] == 5, "the new user is still rewarded"
-    assert balance("alice") == 10, "alice hit her cap of 2 this month"
+    for friend in ("carol", "dan"):
+        sign_up(pool, friend, invited_by="alice")
+        first_post(friend)
+    assert invites("alice", tables) == 2, "alice hit her cap of 2 this month"
+    assert balance("alice") == 0
     assert tables["post-credits"].get_item(Key={"userId": "ref#dan"})["Item"]["inviterRewarded"] is False
 
 
@@ -113,7 +119,7 @@ def test_community_builder_badge_after_three_invites():
         first_post(friend)
         assert stats()["invitesTotal"] == n and stats()["invitesThisMonth"] == n
     assert badge("alice") and stats()["communityBuilder"] is True
-    assert stats()["referralPosts"] == 5 and stats()["inviteMonthlyCap"] == 10
+    assert stats()["referralPosts"] == 0 and stats()["inviteMonthlyCap"] == 10
 
 
 @mock_aws

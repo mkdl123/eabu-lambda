@@ -72,7 +72,7 @@ def lambda_handler(event, context):
         return helpers._response(500, {"msg": "Failed to create dish"})
 
     body = {"message": "Recipe posted ", "ID": item["ID"]}
-    # Their first post after being invited by a friend: both get extra posts.
+    # Their first post after being invited by a friend counts for the inviter (no post reward).
     reward = helpers.reward_referral(item["userId"])
     if reward:
         body["referralPosts"] = reward

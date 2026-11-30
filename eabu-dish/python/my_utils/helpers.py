@@ -546,7 +546,7 @@ def post_limit_reached(table, user_id: str):
 
 
 # Extra posts: a seller past the limit spends one per post when they have any. They come
-# from invites (REFERRAL_POSTS) and from packs bought before 2.5 (the $0.99 consumable
+# from invites (until 2026-11-30) and from packs bought before 2.5 (the $0.99 consumable
 # `net.eabu.app.posts15`, no longer offered; older app builds can still buy it, and Apple's
 # rules say paid credits must not expire, so they keep working). One row per user
 # {userId, balance}; each credited Apple transaction is also stored ({userId: "tx#<id>"})
@@ -609,11 +609,12 @@ def refund_post_credit(user_id: str) -> None:
 
 # Invite friends: a new user may name who invited them at sign-up (eabu-pre-signup saves
 # {userId: "ref#<new user, lower case>", invitedBy, emailHash} in the credits table). When
-# the new user's first post or request is saved, both get REFERRAL_POSTS extra posts. The
-# inviter is rewarded at most REFERRAL_MONTHLY_CAP times a calendar month (UTC), and each
-# email earns the reward once ever ({userId: "refemail#<hash>"}, kept after deletion).
-# COMMUNITY_BUILDER_INVITES successful invites earn the Community Builder badge.
-REFERRAL_POSTS = 5
+# the new user's first post or request is saved, the invite counts for the inviter: at most
+# REFERRAL_MONTHLY_CAP a calendar month (UTC), each email once ever ({userId:
+# "refemail#<hash>"}, kept after deletion). COMMUNITY_BUILDER_INVITES counted invites earn
+# the Community Builder badge. Until 2026-11-30 both also got 5 extra posts; there is no
+# post reward now (the post limit is hidden), so REFERRAL_POSTS is 0.
+REFERRAL_POSTS = 0
 REFERRAL_MONTHLY_CAP = 10
 COMMUNITY_BUILDER_INVITES = 3
 
@@ -627,13 +628,13 @@ def _conditional_failed(e) -> bool:
 
 
 def _credit_inviter(inviter: str, month: str) -> bool:
-    """Give the inviter REFERRAL_POSTS unless they reached this month's cap."""
+    """Count the invite for the inviter unless they reached this month's cap."""
     table = post_credits_table()
-    values = {":n": REFERRAL_POSTS, ":one": 1, ":m": month}
+    values = {":one": 1, ":m": month}
     try:
         table.update_item(
             Key={"userId": inviter},
-            UpdateExpression="ADD balance :n, referralPosts :n, invitesTotal :one, invitesThisMonth :one",
+            UpdateExpression="ADD invitesTotal :one, invitesThisMonth :one",
             ConditionExpression="invitesMonth = :m AND invitesThisMonth < :cap",
             ExpressionAttributeValues={**values, ":cap": REFERRAL_MONTHLY_CAP})
         return True
@@ -644,8 +645,7 @@ def _credit_inviter(inviter: str, month: str) -> bool:
         # First reward this month (or ever): start the month's count.
         table.update_item(
             Key={"userId": inviter},
-            UpdateExpression="ADD balance :n, referralPosts :n, invitesTotal :one "
-                             "SET invitesMonth = :m, invitesThisMonth = :one",
+            UpdateExpression="ADD invitesTotal :one SET invitesMonth = :m, invitesThisMonth = :one",
             ConditionExpression="attribute_not_exists(invitesMonth) OR invitesMonth <> :m",
             ExpressionAttributeValues=values)
         return True
@@ -656,9 +656,9 @@ def _credit_inviter(inviter: str, month: str) -> bool:
 
 
 def reward_referral(user_id: str) -> int:
-    """Call after a user's post or request is saved. Returns the extra posts the user just
-    got for having been invited (0 almost always). Never raises: a failed reward must
-    never fail the post."""
+    """Call after a user's post or request is saved: counts the invite that brought them,
+    once. Returns REFERRAL_POSTS (0: no post reward any more; app 2.4 and older show a
+    "Welcome bonus" only when it's above 0). Never raises: it must never fail the post."""
     table = post_credits_table()
     now = datetime.now(timezone.utc)
     try:
@@ -687,14 +687,11 @@ def reward_referral(user_id: str) -> int:
                     logger.info("Referral skipped: this email was already rewarded")
                     return 0
                 raise
-        table.update_item(Key={"userId": str(user_id)},
-                          UpdateExpression="ADD balance :n, referralPosts :n",
-                          ExpressionAttributeValues={":n": REFERRAL_POSTS})
         inviter_paid = _credit_inviter(str(ref["invitedBy"]), now.strftime("%Y-%m"))
         table.update_item(Key={"userId": referral_key(user_id)},
                           UpdateExpression="SET inviterRewarded = :b",
                           ExpressionAttributeValues={":b": inviter_paid})
-        logger.info("Referral rewarded (inviter credited: %s)", inviter_paid)
+        logger.info("Invite counted (for the inviter: %s)", inviter_paid)
         return REFERRAL_POSTS
     except (BotoCoreError, ClientError):
         logger.exception("Referral reward failed part way")
