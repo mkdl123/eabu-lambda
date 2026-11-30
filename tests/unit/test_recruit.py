@@ -266,3 +266,24 @@ def test_sheet_resends_only_after_30_days_and_never_after_unsubscribe(tmp_path):
     table.update_item(Key={"emailHash": h}, UpdateExpression="SET sentAt = :t", ExpressionAttributeValues={":t": 1})
     r.send(Args(path))
     assert int(rows_in_table()[h]["sendCount"]) == 1
+
+
+@mock_aws
+def test_csv_with_template_sends_page_and_keeps_pin(tmp_path):
+    r = load_recruit()
+    page = tmp_path / "marketing-email-india-business.html"
+    page.write_text(PAGE)
+    path = tmp_path / "in.csv"
+    setup(tmp_path, [])
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["name", "category", "email", "city", "pin"])
+        w.writeheader()
+        w.writerow({"name": "Amma Tiffins", "category": "catering", "email": "hi@amma.in", "city": "Mumbai", "pin": "400050"})
+    a = Args(str(path))
+    a.template = str(page)
+    r.send(a)
+    item = rows_in_table()[r.email_hash("hi@amma.in")]
+    assert item["status"] == "sent" and item["zip"] == "400050"
+    a.template = "nope.html"
+    with pytest.raises(SystemExit):
+        r.send(a)

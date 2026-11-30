@@ -28,6 +28,10 @@ docs/marketing-email-sellers.html (the subject is the page's <title>):
     python3 scripts/recruit.py send seller.xlsx                    # who would get it
     python3 scripts/recruit.py send seller.xlsx --yes              # send (same daily cap and dedupe)
 
+--template sends any docs/marketing-email-*.html page to a CSV's email column instead of the invite:
+
+    python3 scripts/recruit.py send recruit/in-mumbai-catering-2026-11-29.csv --template marketing-email-india-business.html
+
 Run a sheet again any time: an address it already emailed gets the email again only once 30 days
 (RESEND_DAYS) have passed since its last email; unsubscribed addresses never. CSV invites go once ever.
 
@@ -443,8 +447,12 @@ def send_day(now=None):
 
 def send(args):
     template = xlsx_template(args.csv)[1] if args.csv.lower().endswith(".xlsx") else None
+    if getattr(args, "template", None):  # any docs/marketing-email-*.html page, e.g. the India ad email to a recruit CSV
+        template = args.template if os.path.exists(args.template) else os.path.join(DOCS_DIR, args.template)
+        if not os.path.exists(template):
+            sys.exit(f"can't find {args.template} (or in docs/)")
     if template:
-        print(f"sending {os.path.relpath(template, ROOT)} to column A of {os.path.basename(args.csv)}")
+        print(f"sending {os.path.relpath(template, ROOT)} to {os.path.basename(args.csv)}")
 
     def make(row, unsubscribe_url):
         if template:
@@ -499,7 +507,7 @@ def send(args):
                                                              ":cutoff": int(time.time()) - RESEND_DAYS * 86400})
             else:
                 table.put_item(Item={"emailHash": h, "status": "sending", "category": r.get("category", ""),
-                                     "zip": r.get("zip", ""), "createdAt": int(time.time())},
+                                     "zip": r.get("zip") or r.get("pin") or "", "createdAt": int(time.time())},
                                ConditionExpression="attribute_not_exists(emailHash)")
         except table.meta.client.exceptions.ConditionalCheckFailedException:
             continue
@@ -567,6 +575,8 @@ def main():
     sp.add_argument("--yes", action="store_true", help="really send (without it: list who would get it)")
     sp.add_argument("--limit", type=int, default=DAILY_CAP, help=f"at most this many (daily cap {DAILY_CAP})")
     sp.add_argument("--to", help="send one preview of the first row to this address instead")
+    sp.add_argument("--template", help="send this marketing page (e.g. marketing-email-india-business.html, "
+                                       "looked up in docs/) instead of the invite; repeats after 30 days like sheets")
     sub.add_parser("status", help="how many businesses were emailed / unsubscribed, per day")
     ap = sub.add_parser("address", help="show or set the postal address in the email footer")
     ap.add_argument("value", nargs="?")
