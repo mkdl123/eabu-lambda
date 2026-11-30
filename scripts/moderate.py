@@ -19,6 +19,10 @@ changes something only shows what it would do until you add --yes.
     python3 scripts/moderate.py unblock-email <email> --yes
                                                         # lift the 30-day sign-up block left by a
                                                         # deleted account, so the email can sign up now
+    python3 scripts/moderate.py set-limit <userId> <posts> --yes
+                                                        # let a seller who emailed contact@ post more:
+                                                        # <posts> in any 30 days (normal is 15);
+                                                        # `set-limit <userId> default --yes` undoes it
 
 category is eat, live, move or lifestyle. A listing is a seller's post, a request a buyer's.
 The report email shows the category, ZIP and ID. To delete an account and all its data
@@ -41,6 +45,8 @@ FEEDBACK_TABLE = "eabu-feedback"
 BLOCKED_EMAILS_TABLE = "eabu-blocked-emails"
 AD_TABLE = "eabu-advertisement"
 DISCOVERED_TABLE = "eabu-discovered"
+POST_CREDITS_TABLE = "eabu-post-credits"
+POST_LIMIT = 15  # helpers.POST_LIMIT
 CATEGORIES = ("eat", "live", "move", "lifestyle")
 ROLES = {"listing": "provider", "request": "consumer"}
 PICTURE_SLOTS = ("1", "2", "3", "4")
@@ -221,6 +227,10 @@ def main(argv=None):
     ue = sub.add_parser("unblock-email")
     ue.add_argument("email")
     ue.add_argument("--yes", action="store_true")
+    sl = sub.add_parser("set-limit")
+    sl.add_argument("user_id")
+    sl.add_argument("posts", help="posts in any 30 days, or 'default'")
+    sl.add_argument("--yes", action="store_true")
     args = p.parse_args(argv)
 
     if args.cmd == "reports":
@@ -333,7 +343,35 @@ def main(argv=None):
         table.delete_item(Key=key)
         print("Unblocked: this email can create a new account now.")
         return 0
+    if args.cmd == "set-limit":
+        return set_limit(args.user_id, args.posts, args.yes)
     return 1
+
+
+def set_limit(user_id, posts, yes):
+    """Set (or with 'default', remove) the seller's own post limit (`freeLimit`)."""
+    if posts != "default" and (not posts.isdigit() or not 1 <= int(posts) <= 1000):
+        print("posts must be a number from 1 to 1000, or 'default'.")
+        return 1
+    status = account_status(user_id)
+    if status == "no account":
+        print(f"{user_id}: no such account.")
+        return 1
+    table = ddb.Table(POST_CREDITS_TABLE)
+    current = (table.get_item(Key={"userId": user_id}).get("Item") or {}).get("freeLimit")
+    now = f"{int(current)} (set by hand)" if current is not None else f"{POST_LIMIT} (default)"
+    new = f"{POST_LIMIT} (default)" if posts == "default" else posts
+    print(f"{user_id} ({status}): {now} posts in any 30 days -> {new}")
+    if not yes:
+        print("Nothing changed. Add --yes to change it.")
+        return 0
+    if posts == "default":
+        table.update_item(Key={"userId": user_id}, UpdateExpression="REMOVE freeLimit")
+    else:
+        table.update_item(Key={"userId": user_id}, UpdateExpression="SET freeLimit = :n",
+                          ExpressionAttributeValues={":n": int(posts)})
+    print("Done. It applies to their next post.")
+    return 0
 
 
 if __name__ == "__main__":

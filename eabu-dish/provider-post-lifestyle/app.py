@@ -39,7 +39,7 @@ def lambda_handler(event, context):
     denied = helpers.authorize_user(event, payload.get("userId"))
     if denied:
         return denied
-    # At most helpers.MONTHLY_POST_LIMIT posts per category in 30 days (sellers can't delete posts).
+    # At most helpers.POST_LIMIT posts in 30 days across all categories (sellers can't delete posts).
     limited, spent_credit = helpers.post_allowance(table, payload["userId"])
     if limited:
         return limited

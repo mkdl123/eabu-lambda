@@ -44,6 +44,20 @@ def test_guest_feed_hides_contact_details_and_rounds_pins():
 
 
 @mock_aws
+def test_feed_shows_the_last_30_days_not_just_this_month():
+    from datetime import datetime, timedelta, timezone
+    tables, fn = setup()
+    fn._scan_cache.clear()
+    now = datetime.now(timezone.utc)
+    t = tables["eat-provider"]
+    for item_id, days in ((1, 25), (2, 31)):
+        t.put_item(Item={"zipcode": ZIP, "ID": item_id, "userId": f"s{item_id}", "title": f"{days} days",
+                         "description": "D", "phone": "1", "createdAt": (now - timedelta(days=days)).isoformat()})
+    items = json.loads(fn.lambda_handler(guest("/guest/feed", {"zip": ZIP}), None)["body"])["Items"]
+    assert [i["title"] for i in items] == ["25 days"]
+
+
+@mock_aws
 def test_guest_feed_needs_a_zip_and_is_read_only():
     _, fn = setup()
     assert fn.lambda_handler(guest("/guest/feed", {}), None)["statusCode"] == 400

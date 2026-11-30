@@ -1,6 +1,7 @@
-"""Extra posts: past the free 10 posts per category in 30 days, sellers buy packs of 15
-($0.99 consumable via Apple in-app purchase). Packs never expire and work in every
-category. Apple's signatures are stubbed as in test_paid_ads."""
+"""Post limit: 15 posts in any 30 days across all categories, nothing to buy (2.5). Extra
+posts (invites, packs bought with older app builds: $0.99 consumable via Apple in-app
+purchase) are still spent past the limit, never expire and work in every category.
+Apple's signatures are stubbed as in test_paid_ads."""
 import json
 
 import pytest
@@ -100,10 +101,11 @@ def test_purchase_needs_sign_in_and_balance_is_private(monkeypatch):
 def test_extra_posts_are_used_past_the_free_limit(monkeypatch):
     make_tables()
     stub(monkeypatch, {"pack": tx("seller")})
-    for _ in range(10):
+    for _ in range(15):
         assert seller_post("eat")["statusCode"] == 200
     res = seller_post("eat")
-    assert res["statusCode"] == 429 and body(res)["code"] == "POST_LIMIT" and body(res)["canBuyMore"] is True
+    assert res["statusCode"] == 429 and body(res)["code"] == "POST_LIMIT" and body(res)["canBuyMore"] is False
+    assert balance("seller")["canPost"] is False
 
     buy("seller", "pack")
     for _ in range(15):
@@ -118,11 +120,11 @@ def test_free_posts_are_shared_and_a_pack_works_in_every_category(monkeypatch):
     tables = make_tables()
     stub(monkeypatch, {"pack": tx("seller")})
     buy("seller", "pack")
-    for category in ["live"] * 4 + ["eat"] * 3 + ["move"] * 2 + ["lifestyle"]:
+    for category in ["live"] * 6 + ["eat"] * 4 + ["move"] * 3 + ["lifestyle"] * 2:
         assert seller_post(category)["statusCode"] == 200
-    assert balance("seller")["balance"] == 15, "the 10 free posts (any mix of categories) come first"
+    assert balance("seller")["balance"] == 15, "the 15 posts (any mix of categories) come first"
     assert seller_post("move")["statusCode"] == 200
-    assert balance("seller")["balance"] == 14, "the 11th post, in any category, uses an extra post"
+    assert balance("seller")["balance"] == 14, "the 16th post, in any category, uses an extra post"
     assert seller_post("eat")["statusCode"] == 200
     assert balance("seller")["balance"] == 13
 
@@ -131,7 +133,7 @@ def test_free_posts_are_shared_and_a_pack_works_in_every_category(monkeypatch):
 def test_failed_save_gives_the_extra_post_back(monkeypatch):
     tables = make_tables()
     tables["post-credits"].put_item(Item={"userId": "seller", "balance": 1})
-    for _ in range(10):
+    for _ in range(15):
         assert seller_post("eat")["statusCode"] == 200
     fn = load("provider-post-eat")
     from botocore.exceptions import ClientError
@@ -167,45 +169,76 @@ def test_free_limit_can_be_lowered_for_one_account(monkeypatch):
     tables["post-credits"].put_item(Item={"userId": "tester", "freeLimit": 1})
     assert seller_post("eat", user="tester")["statusCode"] == 200
     res = seller_post("move", user="tester")
-    assert res["statusCode"] == 429 and "your 1 free posts" in body(res)["msg"]
+    assert res["statusCode"] == 429 and "submitted 1 posts" in body(res)["msg"]
     assert balance("tester")["freeLimit"] == 1
-    assert balance("seller")["freeLimit"] == 10, "everyone else keeps the normal limit"
+    assert balance("seller")["freeLimit"] == 15, "everyone else keeps the normal limit"
     assert seller_post("eat")["statusCode"] == 200
 
 
-def test_free_posts_reset_on_the_1st_us_eastern():
+def test_window_is_the_last_30_days():
     from datetime import datetime, timezone
-    # 2026-12-01 03:30 UTC is still Nov 30 in New York: November's window.
-    late_nov = datetime(2026, 12, 1, 3, 30, tzinfo=timezone.utc)
-    assert helpers.post_limit_cutoff(late_nov) == "2026-11-01T04:00:00+00:00"
-    assert helpers.free_posts_reset_on(late_nov) == "2026-12-01"
-    # 05:30 UTC is Dec 1 in New York: a new month.
-    dec = datetime(2026, 12, 1, 5, 30, tzinfo=timezone.utc)
-    assert helpers.post_limit_cutoff(dec) == "2026-12-01T05:00:00+00:00"
-    assert helpers.free_posts_reset_on(dec) == "2027-01-01"
+    now = datetime(2026, 12, 1, 3, 30, tzinfo=timezone.utc)
+    assert helpers.post_limit_cutoff(now) == "2026-11-01T03:30:00+00:00"
     # Both createdAt styles in the tables compare correctly against the cutoff.
-    cutoff = helpers.post_limit_cutoff(dec)
-    assert "2026-12-01T05:00:01.123456" >= cutoff and "2026-12-01T05:00:01+00:00" >= cutoff
-    assert "2026-12-01T04:59:59.999999" < cutoff
+    cutoff = helpers.post_limit_cutoff(now)
+    assert "2026-11-01T03:30:01.123456" >= cutoff and "2026-11-01T03:30:01+00:00" >= cutoff
+    assert "2026-11-01T03:29:59.999999" < cutoff
+
+
+def test_next_post_is_when_the_oldest_post_turns_30_days_old():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    created = [f"2026-11-{d:02d}T10:00:00" for d in range(6, 21)]   # 15 posts, Nov 6-20
+    assert helpers.next_post_at(created[1:], 15, now) is None, "14 posts: can post now"
+    when = helpers.next_post_at(created, 15, now)
+    assert when.isoformat() == "2026-12-06T10:00:00+00:00"   # Nov 6 + 30 days
+    assert helpers.days_until(when, now) == 5                 # 4 days 22 hours, rounded up
+    # Over the limit (an admin lowered it): two posts have to age out, Nov 7 is the second.
+    assert helpers.next_post_at(created, 14, now).date().isoformat() == "2026-12-07"
+    assert helpers.days_until(now, now) == 1, "never says 0 days"
+    msg = helpers.post_limit_message(15, 5)
+    assert msg == ("You've already submitted 15 posts in the last 30 days. Please contact us at "
+                   "contact@eabu.net if you need to post more; otherwise you can post again in 5 days.")
+    assert helpers.post_limit_message(15, 1).endswith("in 1 day.")
 
 
 @mock_aws
-def test_balance_reports_this_months_free_posts_per_category(monkeypatch):
+def test_balance_reports_the_last_30_days_per_category(monkeypatch):
     from datetime import datetime, timedelta, timezone
     tables = make_tables()
-    last_month = (datetime.now(timezone.utc) - timedelta(days=32)).isoformat()
-    tables["eat-provider"].put_item(Item={"zipcode": ZIP, "ID": 1, "userId": "seller", "createdAt": last_month})
+    old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
+    tables["eat-provider"].put_item(Item={"zipcode": ZIP, "ID": 1, "userId": "seller", "createdAt": old})
     seller_post("eat")
     seller_post("eat")
     seller_post("move")
     info = balance("seller")
     assert info["used"] == {"eat": 2, "live": 0, "move": 1, "lifestyle": 0}
-    assert info["usedTotal"] == 3
-    assert info["resetsOn"] == helpers.free_posts_reset_on() and info["freeLimit"] == 10
+    assert info["usedTotal"] == 3 and info["freeLimit"] == 15
+    assert info["canPost"] is True and "nextPostOn" not in info and info["canBuyMore"] is False
+    assert info["contactEmail"] == "contact@eabu.net"
 
 
 @mock_aws
-def test_unused_extra_posts_carry_into_next_month(monkeypatch):
+def test_at_the_limit_balance_says_when_they_can_post_again(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    tables = make_tables()
+    now = datetime.now(timezone.utc)
+    for i in range(15):   # one post a day, the oldest 20 days ago
+        tables["live-provider"].put_item(Item={"zipcode": ZIP, "ID": 200 + i, "userId": "seller",
+                                               "createdAt": (now - timedelta(days=20 - i)).isoformat()})
+    info = balance("seller")
+    assert info["canPost"] is False and info["daysUntilNextPost"] == 10
+    assert info["nextPostOn"] == info["resetsOn"] == (now + timedelta(days=10)).date().isoformat()
+    res = seller_post("eat")
+    assert res["statusCode"] == 429 and body(res)["daysUntilNextPost"] == 10
+    assert "post again in 10 days" in body(res)["msg"]
+    tables["post-credits"].put_item(Item={"userId": "seller", "balance": 1})
+    assert balance("seller")["canPost"] is True, "a leftover extra post lets them post"
+    assert seller_post("eat")["statusCode"] == 200
+
+
+@mock_aws
+def test_unused_extra_posts_are_kept(monkeypatch):
     from datetime import datetime, timedelta, timezone
     tables = make_tables()
     tables["post-credits"].put_item(Item={"userId": "seller", "balance": 7})

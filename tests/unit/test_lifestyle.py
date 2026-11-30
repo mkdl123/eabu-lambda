@@ -277,30 +277,32 @@ def test_address_is_shown_on_seller_profile():
 
 @mock_aws
 @pytest.mark.parametrize("category", ["eat", "live", "move", "lifestyle"])
-def test_seller_post_limit_is_ten_per_month_in_total(category):
+def test_seller_post_limit_is_15_in_30_days_in_total(category):
     from datetime import datetime, timedelta, timezone
     tables = make_tables()
     fn = load(f"provider-post-{category}")
     payload = lambda user="seller": post({"zipcode": ZIP, "title": "T", "description": "D", "phone": "6105550100",
                                           "userId": user, **LOCATION})
 
-    # Posts from before this month don't count.
-    old = (datetime.now(timezone.utc) - timedelta(days=32)).isoformat()
+    # Posts older than 30 days don't count.
+    old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
     for i in range(5):
         tables[f"{category}-provider"].put_item(Item={"zipcode": ZIP, "ID": 5000 + i, "userId": "seller", "createdAt": old})
 
-    for _ in range(10):
+    for _ in range(15):
         assert fn.lambda_handler(payload(), None)["statusCode"] == 200
     res = fn.lambda_handler(payload(), None)
     assert res["statusCode"] == 429 and body(res)["code"] == "POST_LIMIT"
+    assert body(res)["canBuyMore"] is False and body(res)["daysUntilNextPost"] == 30
+    assert "contact@eabu.net" in body(res)["msg"] and "admin@" not in res["body"]
     assert "eabu-" not in res["body"]
     stored = tables[f"{category}-provider"].scan()["Items"]
-    assert len([i for i in stored if i.get("userId") == "seller"]) == 15, "the 11th post was not stored"
+    assert len([i for i in stored if i.get("userId") == "seller"]) == 20, "the 16th post was not stored"
 
     assert fn.lambda_handler(payload("other-seller"), None)["statusCode"] == 200, "limits are per seller"
     other = "eat" if category != "eat" else "live"
     res = load(f"provider-post-{other}").lambda_handler(payload(), None)
-    assert res["statusCode"] == 429, "the 10 free posts are shared by all categories"
+    assert res["statusCode"] == 429, "the 15 posts are shared by all categories"
 
 
 @mock_aws
@@ -310,7 +312,7 @@ def test_repost_of_expired_listing_respects_post_limit(monkeypatch):
     t = tables["eat-provider"]
     now = datetime.now(timezone.utc)
     old = (now - timedelta(days=40)).isoformat()
-    recent = now.isoformat()   # this month, whatever today's date
+    recent = now.isoformat()   # within the last 30 days
     t.put_item(Item={"zipcode": ZIP, "ID": 900, "userId": "seller", "createdAt": old})       # expired
     t.put_item(Item={"zipcode": ZIP, "ID": 901, "userId": "seller", "createdAt": recent})    # live
     repost = lambda item_id, user="seller": load("provider-repost").lambda_handler(
@@ -319,7 +321,7 @@ def test_repost_of_expired_listing_respects_post_limit(monkeypatch):
 
     assert repost(900)["statusCode"] == 200, "under the limit an expired listing can be revived"
     t.put_item(Item={"zipcode": ZIP, "ID": 900, "userId": "seller", "createdAt": old})
-    for i in range(9):  # 901 + 9 more = 10 live posts
+    for i in range(14):  # 901 + 14 more = 15 live posts
         t.put_item(Item={"zipcode": ZIP, "ID": 1000 + i, "userId": "seller", "createdAt": recent})
 
     res = repost(900)

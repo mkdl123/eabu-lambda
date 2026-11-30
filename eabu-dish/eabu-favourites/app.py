@@ -77,6 +77,7 @@ CATEGORIES = ("eat", "live", "move", "lifestyle")
 # seller -> their service listings (provider tables); buyer -> their requests (consumer tables)
 ROLE_TABLE = {"seller": "PROVIDER", "buyer": "CONSUMER"}
 NEARBY_MAX_POSTS = 200  # only when not paging
+FEED_DAYS = 30  # posts from the last 30 days (TTL removes them after 60)
 MAP_MAX_POSTS = 500  # ?map=1: every pin within the radius, newest first
 MAX_PAGE_SIZE = 50
 # The nearby feed scans whole post tables. A warm container keeps each scan this long, so
@@ -270,7 +271,7 @@ def feed(event, user_id, kind):
         return denied
     map_only, limit, after = _paging_or_map(event)
     zip_code = str(((event.get("queryStringParameters") or {}).get("zip") or "")).strip()[:10]
-    cutoff = helpers.post_limit_cutoff()
+    cutoff = helpers.days_ago_cutoff(FEED_DAYS)
     posts = []
     blocked = _blocked_ids(user_id)
     for fav in _list(user_id, kind):
@@ -338,7 +339,7 @@ def nearby_feed(event, user_id, kind, zip_code):
         helpers.count_open(event, zip_code)  # Home opened (first page), for scripts/opens.py
     fav_ids = {f["favUserId"] for f in _list(user_id, kind)}
     skip = _blocked_ids(user_id) | {user_id}
-    cutoff = helpers.post_limit_cutoff()
+    cutoff = helpers.days_ago_cutoff(FEED_DAYS)
     posts = []
     for category in CATEGORIES:
         found = [{k: i[k] for k in FEED_FIELDS if k in i}
@@ -382,7 +383,7 @@ def guest_feed(event):
     query = _search(event)
     if not map_only and after is None and query is None:
         helpers.count_open(event, zip_code)  # guest Home opened (first page)
-    cutoff = helpers.post_limit_cutoff()
+    cutoff = helpers.days_ago_cutoff(FEED_DAYS)
     posts = []
     for category in CATEGORIES:
         found = [{k: i[k] for k in FEED_FIELDS if k in i} for i in _recent_posts(_table_for(kind, category), cutoff)]

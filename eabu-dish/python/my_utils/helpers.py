@@ -6,7 +6,7 @@ import hashlib
 import math
 import re
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import BotoCoreError, ClientError
@@ -414,32 +414,52 @@ def post_expires_at(now=None) -> int:
     return int(now.timestamp()) + POST_TTL_DAYS * 86400
 
 
-# A seller may post this many services each calendar month for free, in total across
-# all categories; the count resets on the 1st (US Eastern time). The server enforces it.
-MONTHLY_POST_LIMIT = 10
-POST_LIMIT_TIMEZONE = "America/New_York"
+# A seller may post this many services in any 30 days, in total across all categories.
+# Nothing is for sale: the app doesn't show the number until someone reaches it, and then
+# says when they can post again and to email CONTACT_EMAIL for more (an admin can raise one
+# account's limit with `scripts/moderate.py set-limit`). The server enforces it.
+POST_LIMIT = 15
+POST_LIMIT_DAYS = 30
+POST_LIMIT_TIMEZONE = "America/New_York"  # also the day boundary eabu-discovered uses
+# Shown to people; a Google Workspace alias of admin@eabu.net, so that address stays private.
+CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "contact@eabu.net")
 
 
-def _month_start(now=None):
-    """Midnight on the 1st of the current month, US Eastern."""
-    from zoneinfo import ZoneInfo
-    local = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo(POST_LIMIT_TIMEZONE))
-    return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-
-
-def post_limit_cutoff(now=None) -> str:
-    """createdAt values at or after this string count toward this month's free posts.
+def days_ago_cutoff(days: int, now=None) -> str:
+    """createdAt values at or after this string are from the last `days` days.
 
     createdAt is UTC (ISO 8601, with or without "+00:00"), so the cutoff is given in UTC
     and the strings compare correctly."""
-    return _month_start(now).astimezone(timezone.utc).isoformat()
+    return ((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat()
 
 
-def free_posts_reset_on(now=None) -> str:
-    """The date the free posts next reset, e.g. "2026-12-01"."""
-    start = _month_start(now)
-    return (start.replace(year=start.year + 1, month=1) if start.month == 12
-            else start.replace(month=start.month + 1)).date().isoformat()
+def post_limit_cutoff(now=None) -> str:
+    """Posts created at or after this count toward the limit (the last POST_LIMIT_DAYS days)."""
+    return days_ago_cutoff(POST_LIMIT_DAYS, now)
+
+
+def _parse_created(value):
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def next_post_at(created: list, limit: int, now=None):
+    """When the user can post again: the moment enough of the posts in the window turn
+    POST_LIMIT_DAYS old to bring them under `limit`. None if they can post now."""
+    times = sorted(t for t in (_parse_created(c) for c in created) if t)
+    over = len(times) - limit
+    if over < 0:
+        return None
+    return times[over] + timedelta(days=POST_LIMIT_DAYS)
+
+
+def days_until(when, now=None) -> int:
+    """Whole days until `when`, rounded up, at least 1."""
+    seconds = (when - (now or datetime.now(timezone.utc))).total_seconds()
+    return max(1, int(-(-seconds // 86400)))
 
 
 # The seller post tables; together they hold everything that counts toward the free posts.
@@ -461,42 +481,74 @@ def provider_tables() -> dict:
     return _provider_tables
 
 
+def recent_posts_created(user_id: str) -> dict:
+    """createdAt of each of the user's posts in the last POST_LIMIT_DAYS days, per category,
+    e.g. {"eat": ["2026-11-20T...", ...], "live": [], ...}."""
+    return {category: _recent_created(t, user_id) for category, t in provider_tables().items()}
+
+
 def monthly_post_counts(user_id: str) -> dict:
-    """This month's posts per category, e.g. {"eat": 3, "live": 0, "move": 1, "lifestyle": 0}."""
-    return {category: recent_post_count(t, user_id) for category, t in provider_tables().items()}
+    """Posts in the last POST_LIMIT_DAYS days per category, e.g. {"eat": 3, "live": 0, ...}."""
+    return {category: len(c) for category, c in recent_posts_created(user_id).items()}
 
 
-def recent_post_count(table, user_id: str) -> int:
-    """How many listings this user created in the table this month."""
+def _recent_created(table, user_id: str) -> list:
+    """createdAt of the user's listings in this table from the last POST_LIMIT_DAYS days."""
     from boto3.dynamodb.conditions import Attr
-    cutoff = post_limit_cutoff()
     kwargs = {
         "IndexName": "userId-index",
         "KeyConditionExpression": Key("userId").eq(str(user_id)),
-        "FilterExpression": Attr("createdAt").gte(cutoff),
-        "Select": "COUNT",
+        "FilterExpression": Attr("createdAt").gte(post_limit_cutoff()),
+        "ProjectionExpression": "createdAt",
     }
-    count = 0
+    created = []
     while True:
         page = table.query(**kwargs)
-        count += page.get("Count", 0)
+        created += [str(i.get("createdAt", "")) for i in page.get("Items", [])]
         if "LastEvaluatedKey" not in page:
-            return count
+            return created
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
-def post_limit_reached(table, user_id: str):
-    """None while the user may still post here, else a 429 response.
+def recent_post_count(table, user_id: str) -> int:
+    """How many listings this user created in the table in the last POST_LIMIT_DAYS days."""
+    return len(_recent_created(table, user_id))
 
-    Past the free limit, a post uses one of the user's extra posts (bought in packs of
-    POSTS_PER_PACK with Apple in-app purchase) when they have any."""
+
+def post_limit_status(user_id: str, now=None) -> dict:
+    """For GET /post-credits and the 429: {limit, used, used per category, canPost (counting
+    leftover extra posts), nextPostOn / daysUntilNextPost when the free posts are used up}."""
+    created = recent_posts_created(user_id)
+    limit = free_post_limit(user_id)
+    every = [c for cs in created.values() for c in cs]
+    balance = post_credit_balance(user_id)
+    status = {"freeLimit": limit, "used": {k: len(v) for k, v in created.items()},
+              "usedTotal": len(every), "balance": balance, "contactEmail": CONTACT_EMAIL}
+    when = next_post_at(every, limit, now)
+    status["canPost"] = when is None or balance > 0
+    if when is not None:
+        status["nextPostOn"] = when.date().isoformat()
+        status["daysUntilNextPost"] = days_until(when, now)
+    return status
+
+
+def post_limit_message(limit: int, days: int) -> str:
+    return (f"You've already submitted {limit} posts in the last {POST_LIMIT_DAYS} days. "
+            f"Please contact us at {CONTACT_EMAIL} if you need to post more; otherwise you can "
+            f"post again in {days} day{'' if days == 1 else 's'}.")
+
+
+def post_limit_reached(table, user_id: str):
+    """None while the user may still post here, else a 429 response."""
     return post_allowance(table, user_id)[0]
 
 
-# Extra posts: a seller past the free monthly limit spends one per post. They are
-# bought in packs (the $0.99 consumable `net.eabu.app.posts15`), never expire and
-# work in every category. One row per user {userId, balance}; each credited Apple
-# transaction is also stored ({userId: "tx#<id>"}) so it is never counted twice.
+# Extra posts: a seller past the limit spends one per post when they have any. They come
+# from invites (REFERRAL_POSTS) and from packs bought before 2.5 (the $0.99 consumable
+# `net.eabu.app.posts15`, no longer offered; older app builds can still buy it, and Apple's
+# rules say paid credits must not expire, so they keep working). One row per user
+# {userId, balance}; each credited Apple transaction is also stored ({userId: "tx#<id>"})
+# so it is never counted twice.
 POSTS_PER_PACK = 15
 _credits_table = None
 
@@ -518,14 +570,14 @@ def post_credit_balance(user_id: str) -> int:
 
 
 def free_post_limit(user_id: str) -> int:
-    """The user's free posts per month (all categories). A `freeLimit` on their credits row
-    overrides MONTHLY_POST_LIMIT (set by hand, e.g. 1 for a test account)."""
+    """The user's posts per POST_LIMIT_DAYS (all categories). A `freeLimit` on their credits
+    row overrides POST_LIMIT (scripts/moderate.py set-limit, e.g. 30 for a busy seller)."""
     try:
         override = _credits_row(user_id).get("freeLimit")
     except (BotoCoreError, ClientError):
         logger.exception("Could not read the free post limit; using the default")
-        return MONTHLY_POST_LIMIT
-    return int(override) if override is not None else MONTHLY_POST_LIMIT
+        return POST_LIMIT
+    return int(override) if override is not None else POST_LIMIT
 
 
 def spend_post_credit(user_id: str) -> bool:
@@ -670,25 +722,29 @@ def is_community_builder(user_id: str) -> bool:
 def post_allowance(table, user_id: str):
     """(None, spent) while the user may post here, else (429 or 500 response, False).
 
-    The free posts are counted across all categories, so `table` (the category being
-    posted to) doesn't change the answer. `spent` is True when the post uses an extra
-    post; if saving the post then fails, call refund_post_credit so the user doesn't
-    lose it."""
+    The posts are counted across all categories, so `table` (the category being posted
+    to) doesn't change the answer. `spent` is True when the post uses an extra post; if
+    saving the post then fails, call refund_post_credit so the user doesn't lose it."""
     try:
+        created = [c for cs in recent_posts_created(user_id).values() for c in cs]
         limit = free_post_limit(user_id)
-        if sum(monthly_post_counts(user_id).values()) < limit:
+        when = next_post_at(created, limit)
+        if when is None:
             return None, False
         if spend_post_credit(user_id):
             return None, True
     except (BotoCoreError, ClientError):
         logger.exception("Could not check the post limit")
         return _response(500, {"msg": "Could not create the post. Please try again."}), False
+    days = days_until(when)
     return _response(429, {
-        "msg": f"You already used your {limit} free posts this month.",
+        "msg": post_limit_message(limit, days),
         "code": "POST_LIMIT",
-        "canBuyMore": True,
-        "postsPerPack": POSTS_PER_PACK,
-        "resetsOn": free_posts_reset_on(),
+        "canBuyMore": False,
+        "contactEmail": CONTACT_EMAIL,
+        "nextPostOn": when.date().isoformat(),
+        "daysUntilNextPost": days,
+        "resetsOn": when.date().isoformat(),  # app 2.4 and older say "They reset on <date>"
     }), False
 
 

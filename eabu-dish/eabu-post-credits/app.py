@@ -1,16 +1,17 @@
-"""Extra posts bought with Apple in-app purchase.
+"""Seller post allowance, and extra posts bought with Apple in-app purchase before 2.5.
 
-Sellers get helpers.MONTHLY_POST_LIMIT free posts a month in total across all categories
-(reset on the 1st, US Eastern). Past that,
-each post uses one extra post. Extra posts come in packs of helpers.POSTS_PER_PACK
-(the $0.99 consumable), never expire and work in every category.
+Sellers may post helpers.POST_LIMIT times in any helpers.POST_LIMIT_DAYS days, in total
+across all categories. Nothing is for sale any more (2.5): at the limit the app says when
+they can post again and to email helpers.CONTACT_EMAIL for more. Extra posts (from invites,
+or packs bought before 2.5) are still spent past the limit and never expire.
 
 GET  /post-credits/{userId}
-    The caller's extra-post balance, posts this month (per category and in total), the
-    reset date, and the product id and appAccountToken the app needs to buy a pack.
+    The caller's limit, posts in the window (per category and in total), canPost, and when
+    the limit is reached nextPostOn / daysUntilNextPost; plus their extra-post balance,
+    invite progress, and for app 2.4 and older the pack's product id and appAccountToken.
 POST /post-credits          {"signedTransaction"}
-    The app sends the StoreKit transaction (a JWS signed by Apple) after buying a pack.
-    It is verified and checked to belong to the caller, then the pack is added. The
+    Older app builds send the StoreKit transaction (a JWS signed by Apple) after buying a
+    pack. It is verified and checked to belong to the caller, then the pack is added. The
     same transaction is only ever counted once, so the app can safely send it again.
 
 Refunds arrive through eabu-apple-notifications, which takes the pack back.
@@ -29,9 +30,11 @@ logger.setLevel(logging.INFO)
 MAX_JWS_LENGTH = 20000
 
 
-def _balance_body(user_id, balance, **extra):
-    return {"balance": balance, "postsPerPack": helpers.POSTS_PER_PACK,
-            "freeLimit": helpers.free_post_limit(user_id), "resetsOn": helpers.free_posts_reset_on(),
+def _balance_body(user_id, **extra):
+    status = helpers.post_limit_status(user_id)
+    return {**status, "postsPerPack": helpers.POSTS_PER_PACK, "canBuyMore": False,
+            # app 2.4 and older show "They reset on <date>" when the limit is reached
+            "resetsOn": status.get("nextPostOn"),
             "productId": apple_iap.posts_product_id(),
             "appAccountToken": apple_iap.account_token(user_id), **extra}
 
@@ -41,10 +44,7 @@ def _get(event):
     denied = helpers.authorize_user(event, user_id)
     if denied:
         return denied
-    used = helpers.monthly_post_counts(user_id)
-    return helpers._response(200, _balance_body(user_id, helpers.post_credit_balance(user_id),
-                                                used=used, usedTotal=sum(used.values()),
-                                                invites=helpers.invite_stats(user_id)))
+    return helpers._response(200, _balance_body(user_id, invites=helpers.invite_stats(user_id)))
 
 
 def credit_pack(user_id, tx):
@@ -93,10 +93,9 @@ def _purchase(event):
         return helpers._response(403, {"msg": "This purchase could not be verified"})
 
     added = credit_pack(caller, tx)
-    balance = helpers.post_credit_balance(caller)
     logger.info("Posts pack %s (%s): %s", tx["transactionId"], tx["environment"],
                 "added" if added else "already added")
-    return helpers._response(200, _balance_body(caller, balance, added=added))
+    return helpers._response(200, _balance_body(caller, added=added))
 
 
 @helpers.cors

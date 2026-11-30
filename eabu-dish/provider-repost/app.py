@@ -68,8 +68,8 @@ def lambda_handler(event, context):
     if denied:
         return denied
 
-    # Reposting a listing from before this month counts as a new post toward this month's
-    # free posts; reposting one from this month doesn't (it is already counted).
+    # Reposting a listing from more than 30 days ago counts as a new post toward the limit;
+    # reposting a newer one doesn't (it is already counted).
     try:
         current = table.get_item(Key={"zipcode": zipcode, "ID": item_id},
                                  ProjectionExpression="userId, createdAt").get("Item")
