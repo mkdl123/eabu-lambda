@@ -453,6 +453,8 @@ def next_post_at(created: list, limit: int, now=None):
     over = len(times) - limit
     if over < 0:
         return None
+    if over >= len(times):  # a limit of 0 (set by hand): no post ever frees a slot
+        return (now or datetime.now(timezone.utc)) + timedelta(days=POST_LIMIT_DAYS)
     return times[over] + timedelta(days=POST_LIMIT_DAYS)
 
 

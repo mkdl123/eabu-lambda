@@ -166,6 +166,8 @@ def test_refund_takes_the_pack_back_once(monkeypatch):
 @mock_aws
 def test_free_limit_can_be_lowered_for_one_account(monkeypatch):
     tables = make_tables()
+    tables["post-credits"].put_item(Item={"userId": "blocked", "freeLimit": 0})
+    assert balance("blocked")["canPost"] is False and seller_post("eat", user="blocked")["statusCode"] == 429
     tables["post-credits"].put_item(Item={"userId": "tester", "freeLimit": 1})
     assert seller_post("eat", user="tester")["statusCode"] == 200
     res = seller_post("move", user="tester")
@@ -196,6 +198,7 @@ def test_next_post_is_when_the_oldest_post_turns_30_days_old():
     # Over the limit (an admin lowered it): two posts have to age out, Nov 7 is the second.
     assert helpers.next_post_at(created, 14, now).date().isoformat() == "2026-12-07"
     assert helpers.days_until(now, now) == 1, "never says 0 days"
+    assert helpers.days_until(helpers.next_post_at([], 0, now), now) == 30, "limit 0 (set by hand) doesn't crash"
     msg = helpers.post_limit_message(15, 5)
     assert msg == ("You've already submitted 15 posts in the last 30 days. Please contact us at "
                    "contact@eabu.net if you need to post more; otherwise you can post again in 5 days.")
