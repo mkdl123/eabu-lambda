@@ -137,9 +137,9 @@ def test_profile_picture_moderation(rekognition, labels, status):
 
 # ---- User Ids ------------------------------------------------------------------------
 
-def signup(user_name):
+def signup(user_name, email="someone@example.com"):
     return {"triggerSource": "PreSignUp_SignUp", "userName": user_name,
-            "request": {"userAttributes": {}}, "response": {}}
+            "request": {"userAttributes": {"email": email}}, "response": {}}
 
 
 @pytest.mark.parametrize("name", ["sexy_jane", "pornking", "Escort4u", "onlyfans.girl"])
@@ -154,3 +154,14 @@ def test_sexual_user_id_cannot_sign_up(name):
 def test_normal_user_id_signs_up(name):
     trigger = load("eabu-pre-signup")
     assert trigger.lambda_handler(signup(name), None)["userName"] == name
+
+
+@pytest.mark.parametrize("email", [None, "", "   ", "alex", "alex@", "alex@example"])
+def test_sign_up_needs_a_valid_email(email):
+    # Cognito sends the sign-up code to the email; without one the account can't be confirmed.
+    trigger = load("eabu-pre-signup")
+    event = signup("alex_r", email)
+    if email is None:
+        event["request"]["userAttributes"] = {}
+    with pytest.raises(trigger.EmailMissing):
+        trigger.lambda_handler(event, None)

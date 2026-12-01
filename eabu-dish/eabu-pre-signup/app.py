@@ -1,4 +1,9 @@
-"""Cognito pre sign-up trigger: refuse sexual User Ids, and emails whose account was deleted recently.
+"""Cognito pre sign-up trigger: refuse sexual User Ids, a missing or malformed email, and emails
+whose account was deleted recently.
+
+The email is where Cognito sends the sign-up code, so without one the account could never be
+confirmed (the app let people sign up with the email box empty until 2.5; the pool's "required"
+email doesn't stop an empty value).
 
 User Ids are shown on posts, so one with a blocked word (content_filter) is refused.
 
@@ -37,6 +42,10 @@ MAX_INVITED_BY = 128
 
 
 class EmailBlocked(Exception):
+    pass
+
+
+class EmailMissing(Exception):
     pass
 
 
@@ -98,7 +107,9 @@ def lambda_handler(event, context):
     if content_filter.text_is_blocked(event.get("userName")):
         logger.info("Sign-up refused: User Id contains a blocked word")
         raise UserIdBlocked("This User Id isn't allowed. Please choose a different one.")
-    email = (event.get("request", {}).get("userAttributes") or {}).get("email")
+    email = str((event.get("request", {}).get("userAttributes") or {}).get("email") or "").strip()
+    if not helpers.EMAIL_RE.match(email):
+        raise EmailMissing("Please enter a valid email. We send your sign-up code there.")
     invited_by = _invited_by(event)
     inviter = _check_inviter(event, invited_by) if invited_by else None
     _check_email(email)
