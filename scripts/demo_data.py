@@ -8,7 +8,8 @@ Nothing changes without --yes.
 
     python3 scripts/demo_data.py check --zip 19103
         # real posts from the last 30 days within 50 miles (want few or none)
-    python3 scripts/demo_data.py add --zip 19103 --buyer <your demo User Id> [--pictures DIR] --yes
+    python3 scripts/demo_data.py add --zip 19103 --buyer <your demo User Id> [--pictures DIR]
+                                     [--area "Center City, Philadelphia, PA"] --yes
         # 12 seller listings, 6 buyer requests, and 3 offers on each of 2 requests by --buyer
     python3 scripts/demo_data.py list
     python3 scripts/demo_data.py remove --yes
@@ -203,8 +204,12 @@ def add(args):
     lat0, lng0 = centroids[zip_code]
     rnd = random.Random(zip_code)  # same pins every run for a ZIP
 
-    def pin():  # a spot within about 2 miles of the ZIP's centre, for the Home map
-        return {"addressLat": f"{lat0 + rnd.uniform(-0.025, 0.025):.6f}",
+    # The Home map shows only posts with an address and its pin (helpers.has_address_pin).
+    address = f"{args.area} {zip_code}" if args.area else f"ZIP {zip_code}"
+
+    def pin():  # a spot within about 2 miles of the ZIP's centre
+        return {"address": address,
+                "addressLat": f"{lat0 + rnd.uniform(-0.025, 0.025):.6f}",
                 "addressLng": f"{lng0 + rnd.uniform(-0.03, 0.03):.6f}"}
 
     base = {"zipcode": zip_code, "latitude": f"{lat0:.3f}", "longitude": f"{lng0:.3f}",
@@ -307,6 +312,7 @@ def main():
     p.add_argument("--zip", required=True)
     p.add_argument("--buyer", help="your demo account's User Id (gets 2 requests with offers)")
     p.add_argument("--pictures", help="folder of <key>.jpg / <key>-N.jpg files")
+    p.add_argument("--area", help='shown as the address with the ZIP, e.g. "Center City, Philadelphia, PA"')
     p.add_argument("--area-code", default="215", help="for the 555-01xx phone numbers (default 215)")
     p.add_argument("--yes", action="store_true")
     sub.add_parser("list")
