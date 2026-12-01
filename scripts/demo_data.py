@@ -11,6 +11,8 @@ Nothing changes without --yes.
     python3 scripts/demo_data.py add --zip 19103 --buyer <your demo User Id> [--pictures DIR]
                                      [--area "Center City, Philadelphia, PA"] --yes
         # 12 seller listings, 6 buyer requests, and 3 offers on each of 2 requests by --buyer
+    python3 scripts/demo_data.py pictures --pictures DIR --yes
+        # add pictures to the demo listings already there (same file names as below)
     python3 scripts/demo_data.py list
     python3 scripts/demo_data.py remove --yes
 
@@ -245,11 +247,7 @@ def add(args):
     for kind, key, cat, item, pics in plan:
         tbl = table(cat, "provider" if kind == "listing" else "consumer")
         item["ID"] = int(helpers.increment_counter(COUNTER_ID, tbl))
-        for slot, path in pics:
-            with open(path, "rb") as f:
-                s3.put_object(Bucket=PICTURE_BUCKET, Key=helpers.listing_picture_key(cat, item["ID"], slot),
-                              Body=f.read(), ContentType="image/jpeg")
-            item[f"picture{slot}"] = datetime.now(timezone.utc).isoformat()
+        _upload_pictures(cat, item, pics)
         tbl.put_item(Item=item)
         if kind == "request":
             request_ids[key] = (cat, item)
@@ -268,6 +266,36 @@ def add(args):
         tbl.put_item(Item=offer)
         print(f"  created offer {cat} {zip_code}/{offer['ID']} from {seller}")
     print("\nDone. Take the screenshots, then run: python3 scripts/demo_data.py remove --yes")
+
+
+def _upload_pictures(cat, item, pics):
+    for slot, path in pics:
+        with open(path, "rb") as f:
+            s3.put_object(Bucket=PICTURE_BUCKET, Key=helpers.listing_picture_key(cat, item["ID"], slot),
+                          Body=f.read(), ContentType="image/jpeg")
+        item[f"picture{slot}"] = datetime.now(timezone.utc).isoformat()
+
+
+def add_pictures(args):
+    """Upload pictures onto the demo listings that already exist (matched by title)."""
+    if not os.path.isdir(args.pictures):
+        sys.exit(f"No folder {args.pictures}")
+    by_title = {title: (key, cat) for key, cat, _u, title, *_ in LISTINGS}
+    done = 0
+    for c, role, tbl, item in _demo_rows():
+        if role != "provider" or item.get("title") not in by_title:
+            continue
+        key, cat = by_title[item["title"]]
+        pics = _pictures(args.pictures, key)
+        print(f"  {key:14} {item['zipcode']}/{item['ID']}: {len(pics)} picture(s)"
+              + ("" if pics else f" (no {key}.jpg)"))
+        if pics and args.yes:
+            _upload_pictures(cat, item, pics)
+            tbl.update_item(Key={"zipcode": item["zipcode"], "ID": item["ID"]},
+                            UpdateExpression="SET " + ", ".join(f"picture{s} = :p{s}" for s, _ in pics),
+                            ExpressionAttributeValues={f":p{s}": item[f"picture{s}"] for s, _ in pics})
+            done += len(pics)
+    print(f"Uploaded {done} pictures." if args.yes else "Nothing uploaded. Add --yes to upload these.")
 
 
 def _demo_rows():
@@ -315,11 +343,14 @@ def main():
     p.add_argument("--area", help='shown as the address with the ZIP, e.g. "Center City, Philadelphia, PA"')
     p.add_argument("--area-code", default="215", help="for the 555-01xx phone numbers (default 215)")
     p.add_argument("--yes", action="store_true")
+    p = sub.add_parser("pictures", help="add pictures to the demo listings already there")
+    p.add_argument("--pictures", required=True)
+    p.add_argument("--yes", action="store_true")
     sub.add_parser("list")
     p = sub.add_parser("remove")
     p.add_argument("--yes", action="store_true")
     args = parser.parse_args()
-    {"check": check, "add": add, "list": list_rows, "remove": remove}[args.cmd](args)
+    {"check": check, "add": add, "pictures": add_pictures, "list": list_rows, "remove": remove}[args.cmd](args)
 
 
 if __name__ == "__main__":
