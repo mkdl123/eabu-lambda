@@ -174,3 +174,23 @@ def test_share_preview_uses_the_cover():
 def _jpeg():
     from test_security import jpeg_b64
     return jpeg_b64()
+
+
+@mock_aws
+def test_india_pin_posts_get_the_cover_too():
+    from test_lifestyle import make_tables, LOCATION
+    pin = "560001"  # Bengaluru
+    tables = make_tables()
+    boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="eabu-identity-pictures")
+    res = load("provider-post-eat").lambda_handler(as_user(post(
+        {"zipcode": pin, "title": "Dosa", "description": "Fresh", "phone": "9876543210", "userId": "seller",
+         **LOCATION}), "seller"), None)
+    item_id = body(res)["ID"]
+    fn = load("eabu-listing-picture")
+    for slot in ("1", "2"):
+        assert fn.lambda_handler(upload(item_id, slot, zipcode=pin), None)["statusCode"] == 200
+    res = fn.lambda_handler(as_user(post({"category": "eat", "zipcode": pin, "itemId": item_id, "slot": "2",
+                                          "cover": True}), "seller"), None)
+    assert res["statusCode"] == 200 and body(res)["coverSlot"] == "2"
+    item = body(load("consumer-get-eat").lambda_handler(as_user(get(zip=pin), "buyer"), None))["Items"][0]
+    assert item["coverSlot"] == "2" and [p["slot"] for p in item["pictures"]] == ["2", "1"]
