@@ -327,7 +327,7 @@ def is_owner(event, user_id) -> bool:
 # (phone, exact coordinates, interested_by, ...) is for the owner only.
 PUBLIC_LISTING_FIELDS = ("ID", "zipcode", "userId", "title", "description",
                          "address", "addressLat", "addressLng", "picture1", "picture2", "picture3", "picture4", "pictures",
-                         "totalstars", "ratingscount", "createdAt")
+                         "coverSlot", "totalstars", "ratingscount", "createdAt")
 
 
 # Sellers may add up to four pictures to each service listing. They live in the
@@ -350,19 +350,49 @@ def listing_picture_key(category: str, item_id, slot: str) -> str:
     return f"listings/{category}/{int(item_id)}/{slot}.jpg"
 
 
+# The seller (or advertiser) may mark one picture as the cover: it is shown large when the post
+# is opened, as the Home card thumbnail and in share previews. The row keeps coverSlot ("1"-"4");
+# without one, or once that picture is deleted, the first remaining picture is the cover.
+COVER_FIELD = "coverSlot"
+
+
+def cover_slot(item):
+    """The slot of the item's cover picture, or None when it has no pictures."""
+    slots = [slot for slot in PICTURE_SLOTS if item.get(f"picture{slot}")]
+    if not slots:
+        return None
+    chosen = str(item.get(COVER_FIELD) or "")
+    return chosen if chosen in slots else slots[0]
+
+
+def picture_slots_cover_first(item):
+    """Slots that have a picture, the cover first, then the others in slot order."""
+    cover = cover_slot(item)
+    if cover is None:
+        return []
+    return [cover] + [slot for slot in PICTURE_SLOTS if slot != cover and item.get(f"picture{slot}")]
+
+
 def attach_picture_urls(items, category: str):
-    """Add "pictures": [{"slot", "url"}] (short-lived links) to listings that have pictures."""
+    """Add "pictures": [{"slot", "url", "cover"}] (short-lived links) to listings that have pictures.
+
+    The cover picture comes first (so app builds that show the first picture show the cover) and
+    item["coverSlot"] is set to it.
+    """
     global _s3_client
     bucket = os.environ.get("IDENTITY_BUCKET_NAME", "eabu-identity-pictures")
     for item in items:
-        slots = [slot for slot in PICTURE_SLOTS if item.get(f"picture{slot}")]
+        slots = picture_slots_cover_first(item)
         if not slots or "ID" not in item:
+            item.pop(COVER_FIELD, None)
             continue
+        item[COVER_FIELD] = slots[0]
         if _s3_client is None:
             _s3_client = boto3.client("s3", region_name=os.environ.get("REGION_NAME", "us-east-1"))
         try:
             item["pictures"] = [{
                 "slot": slot,
+                "cover": slot == slots[0],
                 "url": _s3_client.generate_presigned_url(
                     "get_object",
                     Params={"Bucket": bucket, "Key": listing_picture_key(category, item["ID"], slot)},

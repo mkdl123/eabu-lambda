@@ -114,7 +114,7 @@ def _public_post(event):
             "title": _short(item.get("title"))[:120], "description": _short(item.get("description")),
             "zipcode": zipcode, "createdAt": str(item.get("createdAt") or "")[:10], "picture": None}
     if kind == "seller":
-        slot = next((s for s in helpers.PICTURE_SLOTS if item.get(f"picture{s}")), None)
+        slot = helpers.cover_slot(item)  # the cover picture (first picture if none is marked)
         if slot:
             body["picture"] = s3.generate_presigned_url(
                 "get_object", ExpiresIn=600,

@@ -93,7 +93,8 @@ _EMAIL_IN_TEXT = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_IN_TEXT = re.compile(r"(?<!\w)(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\w)")
 GUEST_MASK = "[sign up to see]"
 FEED_FIELDS = ("ID", "zipcode", "userId", "title", "description", "address", "addressLat", "addressLng", "phone", "email",
-               "totalstars", "ratingscount", "createdAt", "picture1", "picture2", "picture3", "picture4")
+               "totalstars", "ratingscount", "createdAt", "picture1", "picture2", "picture3", "picture4",
+               "coverSlot")
 
 
 def _table_for(kind, category):

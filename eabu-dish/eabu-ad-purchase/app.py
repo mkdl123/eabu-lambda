@@ -30,7 +30,8 @@ table = boto3.resource("dynamodb", region_name=os.environ.get("REGION_NAME", "us
     os.environ.get("AD_TABLE_NAME", "eabu-advertisement"))
 
 MY_AD_FIELDS = ("ID", "zipcode", "status", "title", "subtitle", "description", "url",
-                "paidThrough", "autoRenew", "createdAt", "freeAd", "picture1", "picture2", "picture3", "picture4")
+                "paidThrough", "autoRenew", "createdAt", "freeAd", "picture1", "picture2", "picture3", "picture4",
+                "coverSlot")
 MAX_JWS_LENGTH = 20000
 REMOVED_STATUS = "removed"   # set by an admin to take a paid ad down
 

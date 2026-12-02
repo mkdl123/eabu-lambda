@@ -18,7 +18,7 @@ table = boto3.resource("dynamodb", region_name=os.environ.get("REGION_NAME", "us
 
 # Only these fields are public. The submitter's name, email, phone and address never are.
 PUBLIC_AD_FIELDS = ("ID", "zipcode", "status", "country", "title", "subtitle", "url", "description", "createdAt",
-                    "picture1", "picture2", "picture3", "picture4")
+                    "picture1", "picture2", "picture3", "picture4", "coverSlot")
 
 
 def _public_statuses():

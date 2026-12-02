@@ -2,7 +2,9 @@
 
 POST   /listing-picture
        body {"category": "eat|live|move|lifestyle|ad", "zipcode", "itemId", "slot": "1"-"4",
-             "picture": <base64 image>}
+             "picture": <base64 image>, "cover": true (optional)}
+       Without "picture" but with "cover": true, it only makes that slot's existing picture the
+       cover (404 if the slot is empty).
 DELETE /listing-picture/{category}/{zipcode}/{itemId}/{slot}
 
 Only the seller who owns the listing may change its pictures. Each picture is checked with
@@ -13,6 +15,10 @@ upload overwrites that slot and a delete removes it for good), and the listing r
 picture{slot} = upload time so the read functions know which links to sign. The listing
 itself is never deleted here: sellers can't delete posts (posts count toward the monthly
 limit).
+
+Cover: one picture per listing or ad may be the cover (coverSlot on the row), shown large when
+the post is opened. Without one, or after that picture is deleted, the first remaining picture is
+the cover (helpers.cover_slot), so nobody has to pick one.
 
 Category "ad" is an advertiser's ad (the ad table, owner = ownerUserId), stored at
 ads/{ID}/{slot}.jpg; the same Rekognition check applies.
@@ -90,7 +96,9 @@ def check_picture(image: bytes, item_id):
 
 
 def _listing_target(event, category, zipcode, item_id, slot):
-    """Return ((table, key, item_id, slot), None) when the caller owns the listing, else (None, response)."""
+    """Return ((table, key, item, slot), None) when the caller owns the listing, else (None, response).
+
+    item holds the owner, coverSlot and the picture1..4 upload times."""
     if category not in TABLE_ENV:
         return None, helpers._response(400, {"msg": "Invalid category"})
     if str(slot) not in helpers.PICTURE_SLOTS:
@@ -113,7 +121,9 @@ def _listing_target(event, category, zipcode, item_id, slot):
     key = {"zipcode": zipcode, "ID": item_id}
     owner_field = OWNER_FIELD.get(category, "userId")
     try:
-        item = table.get_item(Key=key, ProjectionExpression=f"ID, {owner_field}").get("Item")
+        item = table.get_item(
+            Key=key, ProjectionExpression=f"ID, {owner_field}, {helpers.COVER_FIELD}, "
+                                          + ", ".join(f"picture{s}" for s in helpers.PICTURE_SLOTS)).get("Item")
     except (BotoCoreError, ClientError):
         logger.exception("Failed to look up listing")
         return None, helpers._response(500, {"msg": "Failed to update picture"})
@@ -126,7 +136,7 @@ def _listing_target(event, category, zipcode, item_id, slot):
     denied = helpers.authorize_user(event, item.get(owner_field))
     if denied:
         return None, denied
-    return (table, key, item_id, str(slot)), None
+    return (table, key, item, str(slot)), None
 
 
 def upload_picture(event):
@@ -136,14 +146,19 @@ def upload_picture(event):
         return helpers._response(400, {"msg": "Invalid JSON format"})
 
     picture = body.get("picture")
-    if not isinstance(picture, str) or not picture:
+    make_cover = body.get("cover") is True
+    if not make_cover and (not isinstance(picture, str) or not picture):
         return helpers._response(400, {"msg": "picture is required"})
 
     target, denied = _listing_target(event, body.get("category"), body.get("zipcode"),
                                      body.get("itemId"), body.get("slot"))
     if denied:
         return denied
-    table, key, item_id, slot = target
+    table, key, item, slot = target
+    item_id = int(item["ID"])
+
+    if not picture:  # only marking an existing picture as the cover
+        return set_cover(table, key, item, item_id, slot)
 
     try:
         image = process_image(picture)
@@ -157,17 +172,39 @@ def upload_picture(event):
     try:
         s3_client.put_object(Bucket=BUCKET_NAME, ContentType="image/jpeg", Body=image,
                              Key=helpers.listing_picture_key(body["category"], item_id, slot))
+        update = f"SET picture{slot} = :t"
+        values = {":t": uploaded_at}
+        if make_cover:
+            update += f", {helpers.COVER_FIELD} = :c"
+            values[":c"] = slot
         table.update_item(
             Key=key,
-            UpdateExpression=f"SET picture{slot} = :t",
+            UpdateExpression=update,
             ConditionExpression="attribute_exists(ID)",
-            ExpressionAttributeValues={":t": uploaded_at},
+            ExpressionAttributeValues=values,
         )
     except (BotoCoreError, ClientError):
         logger.exception("Failed to save listing picture")
         return helpers._response(500, {"msg": "Failed to upload picture"})
 
-    return helpers._response(200, {"message": "Picture saved", "itemId": item_id, "slot": slot})
+    after = {**item, f"picture{slot}": uploaded_at, **({helpers.COVER_FIELD: slot} if make_cover else {})}
+    return helpers._response(200, {"message": "Picture saved", "itemId": item_id, "slot": slot,
+                                   "coverSlot": helpers.cover_slot(after)})
+
+
+def set_cover(table, key, item, item_id, slot):
+    """Make the existing picture in slot the cover."""
+    if not item.get(f"picture{slot}"):
+        return helpers._response(404, {"msg": "No picture in that slot"})
+    try:
+        table.update_item(Key=key, UpdateExpression=f"SET {helpers.COVER_FIELD} = :c",
+                          ConditionExpression="attribute_exists(ID)",
+                          ExpressionAttributeValues={":c": slot})
+    except (BotoCoreError, ClientError):
+        logger.exception("Failed to set cover picture")
+        return helpers._response(500, {"msg": "Failed to update picture"})
+    return helpers._response(200, {"message": "Cover picture set", "itemId": item_id, "slot": slot,
+                                   "coverSlot": slot})
 
 
 def delete_picture(event):
@@ -177,19 +214,25 @@ def delete_picture(event):
                                      path.get("itemId"), path.get("slot"))
     if denied:
         return denied
-    table, key, item_id, slot = target
+    table, key, item, slot = target
+    item_id = int(item["ID"])
 
     try:
         # Succeeds whether or not a picture exists, so deleting twice is harmless.
         s3_client.delete_object(Bucket=BUCKET_NAME,
                                 Key=helpers.listing_picture_key(category, item_id, slot))
-        table.update_item(Key=key, UpdateExpression=f"REMOVE picture{slot}",
+        # Deleting the cover drops coverSlot, so the first remaining picture becomes the cover.
+        was_cover = str(item.get(helpers.COVER_FIELD) or "") == slot
+        remove = f"REMOVE picture{slot}" + (f", {helpers.COVER_FIELD}" if was_cover else "")
+        table.update_item(Key=key, UpdateExpression=remove,
                           ConditionExpression="attribute_exists(ID)")
     except (BotoCoreError, ClientError):
         logger.exception("Failed to delete listing picture")
         return helpers._response(500, {"msg": "Failed to delete picture"})
 
-    return helpers._response(200, {"message": "Picture deleted", "itemId": item_id, "slot": slot})
+    after = {k: v for k, v in item.items() if k != f"picture{slot}" and not (was_cover and k == helpers.COVER_FIELD)}
+    return helpers._response(200, {"message": "Picture deleted", "itemId": item_id, "slot": slot,
+                                   "coverSlot": helpers.cover_slot(after)})
 
 
 @helpers.cors

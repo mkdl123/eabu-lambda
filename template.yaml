@@ -1212,7 +1212,8 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       # Up to four pictures per seller listing: POST /listing-picture uploads or replaces
-      # a slot, DELETE /listing-picture/{category}/{zipcode}/{itemId}/{slot} removes it.
+      # a slot ("cover": true marks the cover picture), DELETE
+      # /listing-picture/{category}/{zipcode}/{itemId}/{slot} removes it.
       CodeUri: eabu-dish/eabu-listing-picture
       Handler: app.lambda_handler
       Timeout: 30  # resizing pictures with Pillow can take a few seconds
