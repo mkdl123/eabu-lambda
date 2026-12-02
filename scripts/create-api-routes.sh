@@ -50,6 +50,7 @@ ROUTES=(
   "POST /profile-picture EabuProfilePictureFunction"
   "DELETE /profile-picture/{userId} EabuProfilePictureFunction"
   "POST /listing-picture EabuListingPictureFunction"
+  "POST /verify-email EabuVerifyEmailFunction"
   "DELETE /listing-picture/{category}/{zipcode}/{itemId}/{slot} EabuListingPictureFunction"
   "GET /favourites/{userId}/{kind} EabuFavouritesFunction"
   "POST /favourites EabuFavouritesFunction"

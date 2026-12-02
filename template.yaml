@@ -53,6 +53,8 @@ Globals:
           Ref: AdTableName
         AUTH_MODE:
           Ref: AuthMode
+        CONTACT_VERIFY_MODE:
+          Ref: ContactVerifyMode
         AD_PUBLIC_STATUSES:
           Ref: AdPublicStatuses
         EAT_RATED_TABLE_NAME:
@@ -89,6 +91,13 @@ Globals:
       - arm64
 
 Parameters:
+  ContactVerifyMode:
+    Type: String
+    Default: "off"
+    AllowedValues: ["off", "enforce"]
+    Description: >-
+      "enforce": seller posts, offers and ads need a verified email and no phone (app 2.6+);
+      "off": the old rule (a phone or an email, unchecked) for older app builds.
   AuthMode:
     Type: String
     Default: "enforce"
@@ -478,6 +487,36 @@ Resources:
       FunctionName: !GetAtt EabuPreSignupFunction.Arn
       Principal: cognito-idp.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:cognito-idp:${Region}:${AWS::AccountId}:userpool/${UserPoolId}'
+
+  # POST /verify-email: 6-digit code to the email a seller or advertiser gives buyers.
+  EabuVerifyEmailFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: eabu-dish/eabu-verify-email
+      Handler: app.lambda_handler
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow   # pending codes (hashed, TTL) and per-hour limits
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${RateLimitTableName}'
+            - Effect: Allow   # verifiedEmails on the caller's credits row
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${PostCreditsTableName}'
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:ses:${Region}:${AWS::AccountId}:identity/eabu.net'
+                - !Sub 'arn:${AWS::Partition}:ses:${Region}:${AWS::AccountId}:identity/*@*'   # any recipient
 
   # Cognito post confirmation trigger (no API route): emails SignupEmail when someone finishes
   # signing up. Attached by scripts/attach-pre-signup-trigger.py --trigger post-confirmation.
@@ -1023,6 +1062,11 @@ Resources:
       Policies:
         - Version: '2012-10-17'
           Statement:
+            - Effect: Allow   # verified contact emails (helpers.checked_seller_contact)
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${PostCreditsTableName}'
             - Effect: Allow
               Action:
                 - dynamodb:PutItem
@@ -1045,6 +1089,11 @@ Resources:
       Policies:
         - Version: '2012-10-17'
           Statement:
+            - Effect: Allow   # verified contact emails (helpers.checked_seller_contact)
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${PostCreditsTableName}'
             - Effect: Allow
               Action:
                 - dynamodb:PutItem
@@ -1067,6 +1116,11 @@ Resources:
       Policies:
         - Version: '2012-10-17'
           Statement:
+            - Effect: Allow   # verified contact emails (helpers.checked_seller_contact)
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${PostCreditsTableName}'
             - Effect: Allow
               Action:
                 - dynamodb:PutItem
@@ -1335,6 +1389,11 @@ Resources:
       Policies:
         - Version: '2012-10-17'
           Statement:
+            - Effect: Allow   # verified contact emails (helpers.checked_seller_contact)
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${PostCreditsTableName}'
             - Effect: Allow
               Action:
                 - dynamodb:PutItem
@@ -1723,6 +1782,11 @@ Resources:
       Policies:
         - Version: '2012-10-17'
           Statement:
+            - Effect: Allow   # verified contact emails (helpers.checked_seller_contact)
+              Action:
+                - dynamodb:GetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${PostCreditsTableName}'
             - Effect: Allow
               Action:
                 - dynamodb:PutItem

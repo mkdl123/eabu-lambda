@@ -10,7 +10,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# A phone number or an email (or both) is also required: helpers.seller_contact.
+# Contact: a verified email (helpers.checked_seller_contact; a phone too while CONTACT_VERIFY_MODE is off).
 REQUIRED_FIELDS = ["zipcode", "title", "description", "userId", "latitude", "longitude"]
 
 # Resolve environment configuration
@@ -30,7 +30,6 @@ def lambda_handler(event, context):
     try:
         payload = helpers._parse_body(event)
         helpers._validate_payload(payload, REQUIRED_FIELDS)
-        phone, email = helpers.seller_contact(payload, "phone", "email")
     except ValueError as ve:
         logger.warning("Validation error: %s", ve)
         return helpers._response(400, {"msg": str(ve)})
@@ -39,6 +38,10 @@ def lambda_handler(event, context):
     denied = helpers.authorize_user(event, payload.get("userId"))
     if denied:
         return denied
+    # The seller's contact: a verified email (no phone) once CONTACT_VERIFY_MODE is enforce.
+    phone, email, bad_contact = helpers.checked_seller_contact(event, payload, payload.get("userId"), "phone", "email")
+    if bad_contact:
+        return bad_contact
     # At most helpers.POST_LIMIT posts in 30 days across all categories (sellers can't delete posts).
     limited, spent_credit = helpers.post_allowance(table, payload["userId"])
     if limited:

@@ -19,8 +19,7 @@ logger.setLevel(logging.INFO)
 REQUIRED_FIELDS = [
 "address",
 "name",
-"email",
-"phone",
+"email",   # verified (helpers.checked_seller_contact); no phone since 2.6
 "zipcode",
 "address",
 "title",
@@ -78,6 +77,11 @@ def lambda_handler(event, context):
     denied = helpers.require_authenticated(event)
     if denied:
         return denied
+    # The advertiser's contact: a verified email (no phone) once CONTACT_VERIFY_MODE is enforce.
+    phone, contact_email, bad_contact = helpers.checked_seller_contact(
+        event, payload, helpers.get_caller_id(event), "phone", "email")
+    if bad_contact:
+        return bad_contact
 
     try:
         url = _clean_url(payload.get("url"))
@@ -114,8 +118,8 @@ def lambda_handler(event, context):
         "ID": int(new_counter_value),
         "zipcode": str(payload["zipcode"]),
         "name": payload["name"],
-        "email": payload["email"],
-        "phone": payload["phone"],
+        "email": contact_email,
+        "phone": phone,
         "status": PENDING_STATUS,  # never trust a client-supplied status
         "address": str(payload["address"]).replace("\n", " "),
         "country": str(payload.get("country") or ""),

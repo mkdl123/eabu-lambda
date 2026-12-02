@@ -70,6 +70,73 @@ def seller_contact(payload: dict, phone_key: str = "phone", email_key: str = "em
     return phone, email
 
 
+# Verified seller email (2026-12-01). Sellers and advertisers give one email, verified, and no
+# phone: an unchecked phone or email could be someone else's. CONTACT_VERIFY_MODE "off" keeps the
+# old rule (a phone or an email, unchecked) while older app builds are in use; "enforce" requires a
+# verified email and drops any phone. Verified means the caller's account email (confirmed with a
+# code at sign-up), or one confirmed with a code through POST /verify-email, whose SHA-256 (never
+# the address) is kept in VERIFIED_EMAILS_FIELD on the caller's eabu-post-credits row.
+VERIFIED_EMAILS_FIELD = "verifiedEmails"
+EMAIL_NOT_VERIFIED_MESSAGE = ("Please verify your email address first. If you don't see a Verify step, "
+                              "update eabu to the latest version.")
+
+
+def contact_verify_enforced() -> bool:
+    return os.environ.get("CONTACT_VERIFY_MODE", "off").strip().lower() == "enforce"
+
+
+def _claims(event) -> dict:
+    authorizer = ((event or {}).get("requestContext") or {}).get("authorizer") or {}
+    return authorizer.get("claims") or (authorizer.get("jwt") or {}).get("claims") or {}
+
+
+def is_account_email(event, email) -> bool:
+    """True if email is the caller's own account email (verified at sign-up)."""
+    claims = _claims(event)
+    account = str(claims.get("email") or "").strip().lower()
+    if str(claims.get("email_verified", "true")).lower() == "false":
+        return False
+    return bool(account) and account == str(email or "").strip().lower()
+
+
+def email_verified_for(event, user_id, email) -> bool:
+    """True if the caller may use email as their contact: their account email or one they verified."""
+    if is_account_email(event, email):
+        return True
+    if not user_id:
+        return False
+    try:
+        row = post_credits_table().get_item(
+            Key={"userId": str(user_id)}, ProjectionExpression=VERIFIED_EMAILS_FIELD).get("Item") or {}
+    except (BotoCoreError, ClientError):
+        logger.exception("Could not read verified emails")
+        return False
+    return email_hash(email) in (row.get(VERIFIED_EMAILS_FIELD) or set())
+
+
+def checked_seller_contact(event, payload: dict, user_id, phone_key: str = "phone", email_key: str = "email"):
+    """(phone, email, None) for a seller post, offer or ad, or (None, None, 400 response).
+
+    Call it after the caller is authorized as user_id. Enforced: the email is required and must be
+    verified for user_id, and the phone is dropped (""). Off: the old phone-or-email rule.
+    """
+    if not contact_verify_enforced():
+        try:
+            phone, email = seller_contact(payload, phone_key, email_key)
+        except ValueError as ve:
+            return None, None, _response(400, {"msg": str(ve)})
+        return phone, email, None
+    email = str(payload.get(email_key) or "").strip()
+    if not email:
+        return None, None, _response(400, {"msg": "Enter your email address, so buyers can reach you",
+                                           "code": "EMAIL_REQUIRED"})
+    if not EMAIL_RE.match(email):
+        return None, None, _response(400, {"msg": "Enter a valid email address"})
+    if not email_verified_for(event, user_id, email):
+        return None, None, _response(400, {"msg": EMAIL_NOT_VERIFIED_MESSAGE, "code": "EMAIL_NOT_VERIFIED"})
+    return "", email, None
+
+
 def _validate_content(payload: dict):
     """Reject sexual or adult words in any user-visible text (see content_filter)."""
     field = content_filter.blocked_text_field(payload)
