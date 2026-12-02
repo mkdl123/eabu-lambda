@@ -93,7 +93,7 @@ Globals:
 Parameters:
   ContactVerifyMode:
     Type: String
-    Default: "off"
+    Default: "enforce"
     AllowedValues: ["off", "enforce"]
     Description: >-
       "enforce": seller posts, offers and ads need a verified email and no phone (app 2.6+);
