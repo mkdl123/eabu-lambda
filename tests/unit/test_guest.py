@@ -144,5 +144,5 @@ def test_guest_demand_counts_nearby_buyer_requests_only():
     assert res["statusCode"] == 200
     out = json.loads(res["body"])
     assert out["requests"] == 3 and out["byCategory"] == {"eat": 0, "live": 2, "move": 1, "lifestyle": 0}
-    assert out["days"] == 7 and set(out) == {"zip", "days", "requests", "byCategory", "radiusMiles"}
+    assert out["days"] == 7 and set(out) == {"zip", "days", "requests", "byCategory", "radiusMiles", "placeName"}
     assert fn.lambda_handler(guest("/guest/demand", {}), None)["statusCode"] == 400

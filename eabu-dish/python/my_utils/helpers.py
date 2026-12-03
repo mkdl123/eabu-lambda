@@ -1121,6 +1121,31 @@ def postal_code_at(lat, lon):
     return nearest_zip(lat, lon)
 
 
+_PLACES = None
+PLACES_FILE = "postal_places.tsv"  # scripts/build_postal_places.py
+
+
+def place_name(zip_code):
+    """'Dispur, Assam' / 'Garnet Valley, PA' for a PIN or ZIP, or None. Shown beside the code in the app."""
+    global _PLACES
+    z = _norm_zip(zip_code)
+    if not z:
+        return None
+    if _PLACES is None:
+        table = {}
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), PLACES_FILE), encoding="utf-8") as f:
+                for line in f:
+                    if not line.startswith("#"):
+                        code, _, name = line.rstrip("\n").partition("\t")
+                        if name:
+                            table[code] = name
+        except OSError:
+            logger.warning("No %s in the layer", PLACES_FILE)
+        _PLACES = table
+    return _PLACES.get(z)
+
+
 def is_known_zip(zip_code):
     z = _norm_zip(zip_code)
     return bool(z) and z in _zip_centroids()

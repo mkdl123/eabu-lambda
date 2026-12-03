@@ -89,6 +89,22 @@ def test_guest_feed_in_india_reports_its_50_km_radius():
     assert us["radiusMiles"] == 50
 
 
+def test_place_names_for_pins_and_zips():
+    assert helpers.place_name(GUWAHATI) == "Dispur, Assam"
+    assert helpers.place_name(" 781 301 ") == "Barpeta, Assam"
+    assert helpers.place_name("19060") == "Garnet Valley, PA"
+    assert helpers.place_name("99999") is None and helpers.place_name("abc") is None
+
+
+@mock_aws
+def test_feeds_return_the_place_name():
+    _, fn = setup()
+    body = json.loads(fn.lambda_handler(guest("/guest/feed", {"zip": GUWAHATI, "limit": "10"}), None)["body"])
+    assert body["placeName"] == "Dispur, Assam"
+    demand = json.loads(fn.lambda_handler(guest("/guest/demand", {"zip": "19060"}), None)["body"])
+    assert demand["placeName"] == "Garnet Valley, PA"
+
+
 def test_discover_asks_for_india_by_pin_and_skips_us_only_services(monkeypatch):
     from datetime import date, datetime
     from test_security import load

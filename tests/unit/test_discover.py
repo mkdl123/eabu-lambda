@@ -309,7 +309,8 @@ def test_get_discovered_returns_the_callers_area():
 
     # Missoula has no area yet: one is created and its first search starts straight away.
     status, body = get("59801")
-    assert status == 200 and body == {"areaZip": "59801", "weekOf": None, "pending": True, "Items": [], "Count": 0}
+    assert status == 200 and body == {"areaZip": "59801", "weekOf": None, "pending": True, "Items": [], "Count": 0,
+                                    "placeName": "Missoula, MT"}
     assert started == [{"areaZip": "59801", "zips": ["59801"]}]
     get("59802")                                                            # next door: same area, no 2nd search
     assert len(started) == 1 and table.get_item(Key={"areaZip": "59801", "ID": 0})["Item"]["pending"] is True

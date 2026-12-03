@@ -300,7 +300,8 @@ def feed(event, user_id, kind):
     posts, next_cursor = _finish(posts, map_only, limit, after)
     if kind == "seller":
         _attach_pictures(posts)  # only for the posts being sent
-    result = {"Items": posts, "Count": len(posts), "radiusMiles": _radius(zip_code) if zip_code else None}
+    result = {"Items": posts, "Count": len(posts), "radiusMiles": _radius(zip_code) if zip_code else None,
+              "placeName": helpers.place_name(zip_code) if zip_code else None}
     if limit is not None:
         result["nextCursor"] = next_cursor
     return _json(200, result)
@@ -355,7 +356,8 @@ def nearby_feed(event, user_id, kind, zip_code):
     posts, next_cursor = _finish(posts, map_only, limit, after, default_cap=NEARBY_MAX_POSTS, query=query)
     if kind == "seller":
         _attach_pictures(posts)  # only for the posts being sent
-    result = {"Items": posts, "Count": len(posts), "radiusMiles": _radius(zip_code)}
+    result = {"Items": posts, "Count": len(posts), "radiusMiles": _radius(zip_code),
+              "placeName": helpers.place_name(zip_code)}
     if limit is not None:
         result["nextCursor"] = next_cursor
     return _json(200, result)
@@ -400,7 +402,8 @@ def guest_feed(event):
     posts, next_cursor = _finish(posts, map_only, limit, after, default_cap=NEARBY_MAX_POSTS, query=query)
     if kind == "seller":
         _attach_pictures(posts)  # only for the posts being sent
-    result = {"Items": posts, "Count": len(posts), "radiusMiles": _radius(zip_code)}
+    result = {"Items": posts, "Count": len(posts), "radiusMiles": _radius(zip_code),
+              "placeName": helpers.place_name(zip_code)}
     if limit is not None:
         result["nextCursor"] = next_cursor
     return _json(200, result)
@@ -423,7 +426,8 @@ def guest_demand(event):
         found = [{"zipcode": i.get("zipcode")} for i in _recent_posts(_table_for("buyer", category), cutoff)]
         by_category[category] = len(helpers.within_miles(zip_code, found))
     return _json(200, {"zip": zip_code, "days": DEMAND_DAYS, "requests": sum(by_category.values()),
-                       "byCategory": by_category, "radiusMiles": _radius(zip_code)})
+                       "byCategory": by_category, "radiusMiles": _radius(zip_code),
+                       "placeName": helpers.place_name(zip_code)})
 
 
 def guest_zip(event):

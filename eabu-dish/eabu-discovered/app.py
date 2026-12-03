@@ -23,7 +23,7 @@ app build gets depends on ?v: none (app 1.7) only eat places and the older news 
 Lifestyle places and events; v=3 (2.4+) also Household and Transport places, which older builds
 would show as Lifestyle with a gym photo.
 
-Response: {"areaZip", "weekOf", "pending", "Items": [{ID, areaZip, category, topic, kind, headline,
+Response: {"areaZip", "weekOf", "pending", "placeName" (e.g. "Dispur, Assam"), "Items": [{ID, areaZip, category, topic, kind, headline,
            place, addressOrArea, what, when, whyNew, sourceUrl, sourceSite, sourceDate, placeType,
            rating, ratingCount, ratingSite, mapsUrl, eventDate, eventTime, ticketUrl, addressLat,
            addressLng (map pin; "" when the address couldn't be placed), imageUrl (Ticketmaster
@@ -266,7 +266,7 @@ def lambda_handler(event, context):
     out = [{k: str(f.get(k, "")) for k in FIELDS} for f in items]
     pending = bool(centre and not items and (areas.get(centre) or {}).get("pending"))
     result = {"areaZip": centre, "weekOf": items[0].get("weekOf") if items else None,
-              "pending": pending, "Items": out, "Count": len(out)}
+              "pending": pending, "Items": out, "Count": len(out), "placeName": helpers.place_name(zip5)}
     if query is not None:
         result["query"] = {"keys": query["keys"], "words": query["words"], "fixed": query["fixed"]}
     return helpers._response(200, result)
