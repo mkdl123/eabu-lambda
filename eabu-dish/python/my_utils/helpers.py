@@ -970,13 +970,21 @@ def increment_counter_with(sort_key_initial_value, table, partitionkey,counter_a
 # ---------------------------------------------------------------------------
 # Distance between ZIP codes (Home feed and ads "near me")
 # ---------------------------------------------------------------------------
-NEARBY_MILES = 50
+NEARBY_MILES = 50       # US ZIPs: "near" = within 50 miles (straight line between centroids)
+NEARBY_KM_INDIA = 50    # India PINs: within 50 km (since 2026-12-03; was 50 miles = 80 km)
+KM_PER_MILE = 1.609344
 _ZIP_CENTROIDS = None
 
 
+def nearby_miles(zip_code):
+    """The Home feed / free ads radius for zip_code, in miles: 50 km for an India PIN, else NEARBY_MILES."""
+    return NEARBY_KM_INDIA / KM_PER_MILE if country_of_zip(zip_code) == "IN" else NEARBY_MILES
+
+
 # Centroid files bundled in the layer: US Census ZCTAs (5 digits) and India PIN codes (6 digits,
-# GeoNames, district-level precision: fine for a 50-mile radius, too coarse to pick a PIN from a
-# position, which /guest/zip asks Amazon Location for in India).
+# median of each PIN's post offices from India Post's directory, rebuilt with
+# scripts/build_in_pin_centroids.py; a few km off typically, sometimes more, so /guest/zip still asks
+# Amazon Location for a position in India).
 CENTROID_FILES = ("zip_centroids.csv", "in_pin_centroids.csv")
 
 
@@ -1118,9 +1126,12 @@ def is_known_zip(zip_code):
     return bool(z) and z in _zip_centroids()
 
 
-def within_miles(origin_zip, items, miles=NEARBY_MILES, zip_field="zipcode"):
-    """Items whose ZIP is within `miles` of origin_zip, each with a `distanceMiles` (1 decimal).
-    If origin_zip isn't in the centroid file, only items in that exact ZIP are kept."""
+def within_miles(origin_zip, items, miles=None, zip_field="zipcode"):
+    """Items whose ZIP is within `miles` (default: nearby_miles(origin_zip)) of origin_zip, each with
+    a `distanceMiles` (1 decimal). If origin_zip isn't in the centroid file, only items in that exact
+    ZIP are kept."""
+    if miles is None:
+        miles = nearby_miles(origin_zip)
     kept = []
     for item in items:
         d = zip_distance_miles(origin_zip, item.get(zip_field))

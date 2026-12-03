@@ -234,7 +234,7 @@ def lambda_handler(event, context):
             kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
 
         # Paid ads show to everyone in the ad's country (US ZIP / India PIN), whatever the ZIP,
-        # while their paid period lasts. Free ads only show within NEARBY_MILES of the ZIP, as before.
+        # while their paid period lasts. Free ads only show within helpers.nearby_miles of the ZIP (50 miles US, 50 km India).
         now = int(datetime.now(timezone.utc).timestamp())
         paid = [i for i in found if i.get('paid') is True]
         viewer_country = helpers.country_of_zip(zip_code) if zip_code else None
@@ -245,14 +245,14 @@ def lambda_handler(event, context):
                     for i in paid if int(i.get('paidThrough') or 0) > now]
         items = [{k: i[k] for k in PUBLIC_AD_FIELDS if k in i} for i in free]
         if zip_code:
-            items = helpers.within_miles(zip_code, items, helpers.NEARBY_MILES)
+            items = helpers.within_miles(zip_code, items)
         items = national + items
         # Picture links (short-lived) for ads with pictures; picture1..4 are the upload times.
         helpers.attach_picture_urls(items, helpers.AD_PICTURE_CATEGORY)
         return {
             'statusCode': 200,
             'body': json.dumps({'Items': items, 'Count': len(items),
-                                'radiusMiles': helpers.NEARBY_MILES if zip_code else None},
+                                'radiusMiles': round(helpers.nearby_miles(zip_code), 2) if zip_code else None},
                                default=decimal_serializer)
         }
 

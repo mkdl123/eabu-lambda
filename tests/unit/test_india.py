@@ -64,6 +64,31 @@ def test_guest_feed_in_india_shows_only_nearby_indian_posts():
     assert [i["title"] for i in json.loads(us["body"])["Items"]] == ["Cakes"]
 
 
+GUWAHATI, BARPETA = "781005", "781301"  # ~75 km apart (31 km with the old district-level points)
+
+
+def test_india_radius_is_50_km_and_us_stays_50_miles():
+    assert round(helpers.nearby_miles(GUWAHATI) * helpers.KM_PER_MILE) == 50
+    assert helpers.nearby_miles("19060") == 50
+    assert 70 < helpers.zip_distance_miles(GUWAHATI, BARPETA) * helpers.KM_PER_MILE < 90
+    assert helpers.zip_distance_miles(BANGALORE, KORAMANGALA) > 0  # once one district point
+    # Default radius follows the viewer's code: Barpeta is outside 50 km of Guwahati.
+    near = helpers.within_miles(GUWAHATI, [{"zipcode": BARPETA}, {"zipcode": "781001"}])
+    assert [i["zipcode"] for i in near] == ["781001"]
+
+
+@mock_aws
+def test_guest_feed_in_india_reports_its_50_km_radius():
+    _, fn = setup()
+    listing("eat", "provider", "dispur", zip_code="781006", title="Pitha")
+    listing("eat", "provider", "barpeta", zip_code=BARPETA, title="Too far")
+    body = json.loads(fn.lambda_handler(guest("/guest/feed", {"zip": GUWAHATI, "limit": "10"}), None)["body"])
+    assert [i["title"] for i in body["Items"]] == ["Pitha"]
+    assert round(body["radiusMiles"] * helpers.KM_PER_MILE) == 50
+    us = json.loads(fn.lambda_handler(guest("/guest/feed", {"zip": "19060", "limit": "10"}), None)["body"])
+    assert us["radiusMiles"] == 50
+
+
 def test_discover_asks_for_india_by_pin_and_skips_us_only_services(monkeypatch):
     from datetime import date, datetime
     from test_security import load

@@ -123,7 +123,7 @@ def centre(args):
     if point is None:
         sys.exit(f"unknown PIN {pin}; give --lat/--lng for it")
     if shared > 1:
-        print(f"warning: PIN {pin}'s point is shared by {shared} PINs (district level), so the search "
+        print(f"warning: PIN {pin}'s point is shared by {shared} PINs (approximate), so the search "
               f"may be far from it; add --lat/--lng for the real place", file=sys.stderr)
     return point[0], point[1], pin
 

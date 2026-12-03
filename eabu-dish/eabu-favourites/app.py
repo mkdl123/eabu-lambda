@@ -97,6 +97,11 @@ FEED_FIELDS = ("ID", "zipcode", "userId", "title", "description", "address", "ad
                "coverSlot")
 
 
+def _radius(zip_code):
+    """radiusMiles for responses (31.07 for an India PIN = 50 km); the app shows it in km or miles."""
+    return round(helpers.nearby_miles(zip_code), 2)
+
+
 def _table_for(kind, category):
     role = ROLE_TABLE[kind]
     return dynamodb.Table(os.environ.get(f"{category.upper()}_{role}_TABLE_NAME",
@@ -291,11 +296,11 @@ def feed(event, user_id, kind):
                     break
                 kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
     if zip_code:
-        posts = helpers.within_miles(zip_code, posts, helpers.NEARBY_MILES)
+        posts = helpers.within_miles(zip_code, posts)
     posts, next_cursor = _finish(posts, map_only, limit, after)
     if kind == "seller":
         _attach_pictures(posts)  # only for the posts being sent
-    result = {"Items": posts, "Count": len(posts), "radiusMiles": helpers.NEARBY_MILES if zip_code else None}
+    result = {"Items": posts, "Count": len(posts), "radiusMiles": _radius(zip_code) if zip_code else None}
     if limit is not None:
         result["nextCursor"] = next_cursor
     return _json(200, result)
@@ -328,7 +333,7 @@ def _recent_posts_uncached(table, cutoff):
 
 
 def nearby_feed(event, user_id, kind, zip_code):
-    """Everyone's current posts within NEARBY_MILES of zip_code, newest first, favourites flagged."""
+    """Everyone's current posts within helpers.nearby_miles(zip_code), newest first, favourites flagged."""
     denied = _check(event, user_id, kind, kinds=FEED_KINDS)
     if denied:
         return denied
@@ -345,12 +350,12 @@ def nearby_feed(event, user_id, kind, zip_code):
     for category in CATEGORIES:
         found = [{k: i[k] for k in FEED_FIELDS if k in i}
                  for i in _recent_posts(_table_for(kind, category), cutoff) if i.get("userId") not in skip]
-        found = helpers.within_miles(zip_code, found, helpers.NEARBY_MILES)
+        found = helpers.within_miles(zip_code, found)
         posts += [{**p, "category": category, "isFavourite": p.get("userId") in fav_ids} for p in found]
     posts, next_cursor = _finish(posts, map_only, limit, after, default_cap=NEARBY_MAX_POSTS, query=query)
     if kind == "seller":
         _attach_pictures(posts)  # only for the posts being sent
-    result = {"Items": posts, "Count": len(posts), "radiusMiles": helpers.NEARBY_MILES}
+    result = {"Items": posts, "Count": len(posts), "radiusMiles": _radius(zip_code)}
     if limit is not None:
         result["nextCursor"] = next_cursor
     return _json(200, result)
@@ -388,14 +393,14 @@ def guest_feed(event):
     posts = []
     for category in CATEGORIES:
         found = [{k: i[k] for k in FEED_FIELDS if k in i} for i in _recent_posts(_table_for(kind, category), cutoff)]
-        found = helpers.within_miles(zip_code, found, helpers.NEARBY_MILES)
+        found = helpers.within_miles(zip_code, found)
         posts += [{**p, "category": category} for p in found]
     # Contact details are masked first, so a search can't match on a hidden phone number or email.
     posts = [_guest_post(p) for p in posts]
     posts, next_cursor = _finish(posts, map_only, limit, after, default_cap=NEARBY_MAX_POSTS, query=query)
     if kind == "seller":
         _attach_pictures(posts)  # only for the posts being sent
-    result = {"Items": posts, "Count": len(posts), "radiusMiles": helpers.NEARBY_MILES}
+    result = {"Items": posts, "Count": len(posts), "radiusMiles": _radius(zip_code)}
     if limit is not None:
         result["nextCursor"] = next_cursor
     return _json(200, result)
@@ -405,7 +410,7 @@ DEMAND_DAYS = 7
 
 
 def guest_demand(event):
-    """GET /guest/demand?zip= (public): how many buyer requests were posted within NEARBY_MILES
+    """GET /guest/demand?zip= (public): how many buyer requests were posted within helpers.nearby_miles(zip)
     in the last DEMAND_DAYS days, in total and per category, for the "Earn money" card guests
     see on Home. Counts only; nothing about the posts or who made them."""
     query = event.get("queryStringParameters") or {}
@@ -416,9 +421,9 @@ def guest_demand(event):
     by_category = {}
     for category in CATEGORIES:
         found = [{"zipcode": i.get("zipcode")} for i in _recent_posts(_table_for("buyer", category), cutoff)]
-        by_category[category] = len(helpers.within_miles(zip_code, found, helpers.NEARBY_MILES))
+        by_category[category] = len(helpers.within_miles(zip_code, found))
     return _json(200, {"zip": zip_code, "days": DEMAND_DAYS, "requests": sum(by_category.values()),
-                       "byCategory": by_category, "radiusMiles": helpers.NEARBY_MILES})
+                       "byCategory": by_category, "radiusMiles": _radius(zip_code)})
 
 
 def guest_zip(event):

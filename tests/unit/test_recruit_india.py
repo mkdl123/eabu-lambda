@@ -36,8 +36,8 @@ def test_city_aliases_and_override():
 
 def test_shared_pin_point_warns(capsys):
     m = load()
-    lat, lng, label = m.centre(args(pin="560034"))
-    assert label == "560034" and lat and lng
+    lat, lng, label = m.centre(args(pin="560017"))  # India Post gives 560017 and 560038 one point
+    assert label == "560017" and lat and lng
     assert "shared by" in capsys.readouterr().err
 
 
