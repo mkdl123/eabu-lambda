@@ -69,7 +69,7 @@ GUWAHATI, BARPETA = "781005", "781301"  # ~75 km apart (31 km with the old distr
 
 def test_india_radius_is_50_km_and_us_stays_50_miles():
     assert round(helpers.nearby_miles(GUWAHATI) * helpers.KM_PER_MILE) == 50
-    assert helpers.nearby_miles("19060") == 50
+    assert helpers.nearby_miles("19060") == 25
     assert 70 < helpers.zip_distance_miles(GUWAHATI, BARPETA) * helpers.KM_PER_MILE < 90
     assert helpers.zip_distance_miles(BANGALORE, KORAMANGALA) > 0  # once one district point
     # Default radius follows the viewer's code: Barpeta is outside 50 km of Guwahati.
@@ -86,7 +86,7 @@ def test_guest_feed_in_india_reports_its_50_km_radius():
     assert [i["title"] for i in body["Items"]] == ["Pitha"]
     assert round(body["radiusMiles"] * helpers.KM_PER_MILE) == 50
     us = json.loads(fn.lambda_handler(guest("/guest/feed", {"zip": "19060", "limit": "10"}), None)["body"])
-    assert us["radiusMiles"] == 50
+    assert us["radiusMiles"] == 25
 
 
 def test_place_names_for_pins_and_zips():

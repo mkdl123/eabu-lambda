@@ -970,14 +970,14 @@ def increment_counter_with(sort_key_initial_value, table, partitionkey,counter_a
 # ---------------------------------------------------------------------------
 # Distance between ZIP codes (Home feed and ads "near me")
 # ---------------------------------------------------------------------------
-NEARBY_MILES = 50       # US ZIPs: "near" = within 50 miles (straight line between centroids)
+NEARBY_MILES = 25       # US ZIPs: "near" = within 25 miles (straight line between centroids; was 50 until 2026-12-04)
 NEARBY_KM_INDIA = 50    # India PINs: within 50 km (since 2026-12-03; was 50 miles = 80 km)
 KM_PER_MILE = 1.609344
 _ZIP_CENTROIDS = None
 
 
 def nearby_miles(zip_code):
-    """The Home feed / free ads radius for zip_code, in miles: 50 km for an India PIN, else NEARBY_MILES."""
+    """The Home feed / free ads radius for zip_code, in miles: 50 km for an India PIN, else NEARBY_MILES (25)."""
     return NEARBY_KM_INDIA / KM_PER_MILE if country_of_zip(zip_code) == "IN" else NEARBY_MILES
 
 
@@ -1057,7 +1057,7 @@ def nearest_zip(lat, lon, max_miles=NEAREST_ZIP_MAX_MILES):
     """The postal code (US ZIP or India PIN) whose centroid is closest to (lat, lon), or None if none is within
     max_miles (outside the US, at sea). Turns a phone's position into a ZIP without any
     outside service. Nearest centroid, so near a boundary it can pick the neighbouring ZIP,
-    which doesn't matter for a 50-mile feed."""
+    which doesn't matter for a 25-mile feed."""
     try:
         lat, lon = float(lat), float(lon)
     except (TypeError, ValueError):

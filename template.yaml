@@ -1331,7 +1331,7 @@ Resources:
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${LifestyleConsumerTableName}/index/userId-index'
             - Effect: Allow
               Action:
-                - dynamodb:Scan   # nearby feed: recent posts within 50 miles
+                - dynamodb:Scan   # nearby feed: recent posts within 25 miles
               Resource:
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${EatProviderTableName}'
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${LiveProviderTableName}'

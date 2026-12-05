@@ -4,9 +4,9 @@ GET    /favourites/{userId}/{kind}                 the user's favourites of that
 POST   /favourites                                 body {"userId", "kind", "favUserId"}
 DELETE /favourites/{userId}/{kind}/{favUserId}
 GET    /favourites-feed/{userId}/{kind}?zip=12345  current posts (last 30 days) by those favourites
-                                                   within 50 miles of ?zip (all of them without ?zip)
+                                                   within 25 miles of ?zip (all of them without ?zip)
 GET    /favourites-feed/{userId}/{kind}?zip=12345&nearby=1
-                                                   everyone's current posts of that kind within 50 miles
+                                                   everyone's current posts of that kind within 25 miles
                                                    of ?zip (not the user's own), favourites flagged with
                                                    isFavourite
 
@@ -26,13 +26,13 @@ Either feed with ?map=1 returns only posts whose poster added an address with a 
 (addressLat/addressLng), unpaged (limit/cursor are ignored), up to MAP_MAX_POSTS: the Home
 screen's Map view shows them all at once.
 
-GET    /guest/demand?zip=   PUBLIC: number of buyer requests within 50 miles in the last 7 days,
+GET    /guest/demand?zip=   PUBLIC: number of buyer requests within 25 miles in the last 7 days,
                              total and per category (counts only), for the guest Home card.
 GET    /guest/zip?lat=&lng=   PUBLIC: the ZIP or India PIN code at a position (Use my location before
                                sign-up), from the bundled Census centroids; nothing stored.
 GET    /guest/feed?zip=12345[&kind=seller|buyer]   PUBLIC (no sign-in): what a guest sees before
                                                    creating an account. Everyone's current posts of that
-                                                   kind (default seller) within 50 miles, paged and ?map=1
+                                                   kind (default seller) within 25 miles, paged and ?map=1
                                                    like the nearby feed, but without phone, email or
                                                    street address (sign-up unlocks contact) and with the
                                                    map pin rounded to about half a mile. Rate limited per
@@ -322,7 +322,7 @@ def _recent_posts_uncached(table, cutoff):
     """Scan the table for posts created since cutoff.
     A scan is fine while the post tables are small (DynamoDB TTL now deletes posts after
     60 days, which bounds them). If they grow large, add a geohash GSI and query the cells
-    around the user instead (a 50-mile radius covers up to ~900 ZIPs, so querying ZIP by
+    around the user instead (a 25-mile radius covers a few hundred ZIPs, so querying ZIP by
     ZIP isn't practical)."""
     items, kwargs = [], {"FilterExpression": Attr("createdAt").gte(cutoff)}  # skips the counter row too
     while True:

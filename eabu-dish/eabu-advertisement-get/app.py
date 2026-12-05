@@ -234,7 +234,7 @@ def lambda_handler(event, context):
             kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
 
         # Paid ads show to everyone in the ad's country (US ZIP / India PIN), whatever the ZIP,
-        # while their paid period lasts. Free ads only show within helpers.nearby_miles of the ZIP (50 miles US, 50 km India).
+        # while their paid period lasts. Free ads only show within helpers.nearby_miles of the ZIP (25 miles US, 50 km India).
         now = int(datetime.now(timezone.utc).timestamp())
         paid = [i for i in found if i.get('paid') is True]
         viewer_country = helpers.country_of_zip(zip_code) if zip_code else None

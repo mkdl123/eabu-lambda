@@ -2,12 +2,12 @@
 """Sample posts, requests and offers in one ZIP for App Store screenshots, and their removal.
 
 Every row this writes has `demo: true`, and `remove` deletes exactly those rows (and their
-pictures). Real people within 50 miles see the demo posts in their Home feed while they
+pictures). Real people within 25 miles see the demo posts in their Home feed while they
 exist, so pick a quiet ZIP (`check`), take the screenshots, and remove them the same day.
 Nothing changes without --yes.
 
     python3 scripts/demo_data.py check --zip 19103
-        # real posts from the last 30 days within 50 miles (want few or none)
+        # real posts from the last 30 days within 25 miles (want few or none)
     python3 scripts/demo_data.py add --zip 19103 --buyer <your demo User Id> [--pictures DIR]
                                      [--area "Center City, Philadelphia, PA"] --yes
         # 12 seller listings, 6 buyer requests, and 3 offers on each of 2 requests by --buyer

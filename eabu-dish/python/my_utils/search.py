@@ -1,7 +1,7 @@
 """Search on Home ("Italian food near me", "yoga", "dog parks"): matches what eabu already has.
 
 No web search and no Claude call: a search looks through this week's Discovered cards for the
-area (GET /discovered?q=) and the current eabu posts within 50 miles (the nearby and guest feeds
+area (GET /discovered?q=) and the current eabu posts within 25 miles (the nearby and guest feeds
 with ?q=). When nothing matches, the app offers Apple/Google Maps and "Post a request".
 
 parse_query turns the typed text into terms from a fixed vocabulary (TERMS) plus any other words,
