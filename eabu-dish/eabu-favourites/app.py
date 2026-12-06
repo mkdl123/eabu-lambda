@@ -42,7 +42,16 @@ kind is "seller" (a buyer's favourite sellers: their service listings) or "buyer
 favourite buyers: their requests). The list routes also take kind "blocked" (users the caller
 has blocked, up to 500); blocked users' posts never appear in the caller's feeds. Favourites are
 private: only the user can read or change their own. Feed posts are newest first, each with distanceMiles from ?zip.
+
+My lifestyle (2.7.2): the list routes also take kind "place", places the user saved from Search (Apple
+Maps results) or from Discovered cards, up to 50 in all. POST /favourites {"userId", "kind": "place",
+"place": {...}} saves one (no favUserId: the server derives its placeId, "s-<hash>" for a Search place
+from name + position, "d-<areaZip>-<ID>" for a Discovered card, so saving again is harmless); GET
+returns each with placeId (also as favUserId) and the saved place; DELETE .../place/{placeId} removes
+it. Only a short whitelist of fields is kept (PLACE_FIELDS), each length-capped; a Discovered card is
+kept as it was, since finds expire after 8 days.
 """
+import hashlib
 import base64
 import binascii
 import json
@@ -68,10 +77,20 @@ favourites = dynamodb.Table(os.environ.get("FAVOURITES_TABLE_NAME", "eabu-favour
 
 # "blocked" = users the caller has blocked (App Store guideline 1.2). Their posts are left out
 # of the caller's feeds; the app also hides them from every other list.
-KINDS = ("seller", "buyer", "blocked")
+KINDS = ("seller", "buyer", "blocked", "place")
 FEED_KINDS = ("seller", "buyer")
 MAX_FAVOURITES = 50
 MAX_BLOCKED = 500
+# My lifestyle places: field -> longest kept text. Search sends the first group; a Discovered card
+# also sends areaZip, ID and the card's own fields.
+PLACE_FIELDS = {"name": 120, "address": 200, "category": 40, "phone": 40, "url": 500,
+                "areaZip": 10, "ID": 20, "topic": 20, "kind": 10, "headline": 200, "place": 120,
+                "addressOrArea": 200, "what": 600, "when": 120, "placeType": 80, "rating": 10,
+                "ratingCount": 12, "ratingSite": 60, "mapsUrl": 500, "sourceUrl": 500, "sourceSite": 60,
+                "sourceDate": 10, "eventDate": 10, "eventTime": 10, "ticketUrl": 500, "imageUrl": 500,
+                "photo": 30}
+PLACE_URL_FIELDS = ("url", "mapsUrl", "sourceUrl", "ticketUrl", "imageUrl")
+PLACE_SOURCES = ("search", "discovered")
 USER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_@.+:-]{1,128}$")
 CATEGORIES = ("eat", "live", "move", "lifestyle")
 # seller -> their service listings (provider tables); buyer -> their requests (consumer tables)
@@ -143,7 +162,13 @@ def list_favourites(event, user_id, kind):
     denied = _check(event, user_id, kind)
     if denied:
         return denied
-    items = [{"favUserId": i["favUserId"], "createdAt": i.get("createdAt")} for i in _list(user_id, kind)]
+    rows = _list(user_id, kind)
+    if kind == "place":  # newest first, with what was saved
+        rows.sort(key=lambda i: i.get("createdAt") or "", reverse=True)
+        items = [{"favUserId": i["favUserId"], "placeId": i["favUserId"], "createdAt": i.get("createdAt"),
+                  "place": i.get("place") or {}} for i in rows]
+    else:
+        items = [{"favUserId": i["favUserId"], "createdAt": i.get("createdAt")} for i in rows]
     return _json(200, {"Items": items, "Count": len(items)})
 
 
@@ -153,6 +178,8 @@ def add_favourite(event):
     except ValueError:
         return helpers._response(400, {"msg": "Invalid JSON format"})
     user_id, kind, fav = body.get("userId"), body.get("kind"), body.get("favUserId")
+    if kind == "place":
+        return add_place(event, user_id, body.get("place"))
     denied = _check(event, user_id, kind, fav)
     if denied:
         return denied
@@ -168,6 +195,66 @@ def add_favourite(event):
     favourites.put_item(Item={"userId": user_id, "favKey": f"{kind}#{fav}", "kind": kind, "favUserId": fav,
                               "createdAt": datetime.now(timezone.utc).isoformat()})
     return _json(200, {"message": "Favourite saved", "favUserId": fav})
+
+
+def _num(value, low, high):
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    return n if low <= n <= high else None
+
+
+def clean_place(raw):
+    """The saved form of a place, or None when it isn't one: (placeId, place)."""
+    if not isinstance(raw, dict) or raw.get("source") not in PLACE_SOURCES:
+        return None
+    place = {"source": raw["source"]}
+    for field, longest in PLACE_FIELDS.items():
+        value = raw.get(field)
+        if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
+            value = str(value)
+        if not isinstance(value, str):
+            continue
+        value = " ".join(value.split())[:longest]
+        if field in PLACE_URL_FIELDS and not value.lower().startswith(("https://", "http://")):
+            continue
+        if value:
+            place[field] = value
+    lat = _num(raw.get("latitude", raw.get("addressLat")), -90, 90)
+    lng = _num(raw.get("longitude", raw.get("addressLng")), -180, 180)
+    if lat is not None and lng is not None and (lat or lng):
+        place["latitude"], place["longitude"] = Decimal(str(round(lat, 6))), Decimal(str(round(lng, 6)))
+    if place["source"] == "discovered":
+        area, find_id = place.get("areaZip", ""), place.get("ID", "")
+        if not (re.fullmatch(r"\d{5,6}", area) and re.fullmatch(r"\d{1,15}", find_id)):
+            return None
+        if not (place.get("place") or place.get("headline")):
+            return None
+        return f"d-{area}-{find_id}", place
+    if not place.get("name") or "latitude" not in place:
+        return None
+    key = f"{place['name'].lower()}|{place['latitude']:.4f}|{place['longitude']:.4f}"
+    return "s-" + hashlib.sha256(key.encode()).hexdigest()[:20], place
+
+
+def add_place(event, user_id, raw):
+    denied = _check(event, user_id, "place")
+    if denied:
+        return denied
+    cleaned = clean_place(raw)
+    if not cleaned:
+        return helpers._response(400, {"msg": "Invalid place"})
+    place_id, place = cleaned
+    current = _list(user_id, "place")
+    if any(i["favUserId"] == place_id for i in current):
+        return _json(200, {"message": "Already saved", "placeId": place_id, "favUserId": place_id})
+    if len(current) >= MAX_FAVOURITES:
+        return helpers._response(400, {"msg": f"You can save up to {MAX_FAVOURITES} places"})
+    favourites.put_item(Item={"userId": user_id, "favKey": f"place#{place_id}", "kind": "place",
+                              "favUserId": place_id, "place": place,
+                              "createdAt": datetime.now(timezone.utc).isoformat()})
+    return _json(200, {"message": "Place saved", "placeId": place_id, "favUserId": place_id})
 
 
 def remove_favourite(event, user_id, kind, fav):

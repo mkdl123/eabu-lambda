@@ -236,3 +236,109 @@ def test_ads_can_be_limited_to_25_miles_of_a_zip():
     assert [a["title"] for a in get_ads({"zip": "08820"})["Items"]] == ["Elsewhere"]
     assert get_ads({"zip": "78130"})["Items"] == []
     assert [a["title"] for a in get_ads({"zip": "781301"})["Items"]] == ["India"], "same non-US code still matches"
+
+
+# My lifestyle: places saved from Search and Discovered (kind "place").
+SEARCH_PLACE = {"source": "search", "name": "Sunrise Yoga", "address": "1 Main St, Media, PA", "category": "FitnessCenter",
+                "latitude": 39.9187, "longitude": -75.3877, "phone": "+1 610 555 0100", "url": "https://sunrise.example"}
+FOUND_PLACE = {"source": "discovered", "areaZip": "19060", "ID": 2026113001, "kind": "place", "topic": "yoga",
+               "place": "Lotus Studio", "placeType": "Yoga studio", "addressOrArea": "Glen Mills, PA", "rating": "4.8",
+               "mapsUrl": "https://www.google.com/maps/search/?api=1&query=Lotus", "addressLat": "39.88", "addressLng": "-75.5"}
+
+
+def add_place(fn, user, place, caller=None):
+    return fn.lambda_handler(as_user(post({"userId": user, "kind": "place", "place": place}), caller or user), None)
+
+
+@mock_aws
+def test_my_lifestyle_places_save_list_remove():
+    _, fn = setup()
+    first = add_place(fn, "buyer", SEARCH_PLACE)
+    assert first["statusCode"] == 200
+    search_id = body(first)["placeId"]
+    assert search_id.startswith("s-")
+    assert body(add_place(fn, "buyer", {**SEARCH_PLACE, "phone": "x"}))["placeId"] == search_id, "same place twice is one"
+    found = body(add_place(fn, "buyer", FOUND_PLACE))
+    assert found["placeId"] == "d-19060-2026113001"
+
+    items = body(get(fn, "buyer", "place"))["Items"]
+    assert [i["placeId"] for i in items] == ["d-19060-2026113001", search_id], "newest first"
+    assert items[0]["place"]["place"] == "Lotus Studio" and items[0]["place"]["latitude"] == 39.88
+    assert items[1]["place"]["name"] == "Sunrise Yoga" and items[1]["place"]["url"] == "https://sunrise.example"
+    assert body(get(fn, "buyer", "seller"))["Items"] == [], "places are kept apart from favourite sellers"
+
+    assert remove(fn, "buyer", "place", search_id)["statusCode"] == 200
+    assert [i["placeId"] for i in body(get(fn, "buyer", "place"))["Items"]] == ["d-19060-2026113001"]
+
+
+@mock_aws
+def test_my_lifestyle_places_are_private_validated_and_capped():
+    _, fn = setup()
+    assert add_place(fn, "buyer", SEARCH_PLACE, caller="mallory")["statusCode"] == 403
+    assert get(fn, "buyer", "place", caller="mallory")["statusCode"] == 403
+    for bad in (None, "x", {"source": "web", "name": "A", "latitude": 1, "longitude": 1},
+                {"source": "search", "name": "No position"},
+                {"source": "search", "name": "Far", "latitude": 95, "longitude": 1},
+                {"source": "discovered", "areaZip": "../x", "ID": 1, "place": "A"},
+                {"source": "discovered", "areaZip": "19060", "ID": 1}):
+        assert add_place(fn, "buyer", bad)["statusCode"] == 400, bad
+    saved = add_place(fn, "buyer", {**SEARCH_PLACE, "url": "javascript:alert(1)", "name": "N" * 500, "extra": "dropped"})
+    place = body(get(fn, "buyer", "place"))["Items"][0]["place"]
+    assert "url" not in place and "extra" not in place and len(place["name"]) == 120
+    assert body(saved)["placeId"]
+    for i in range(49):
+        assert add_place(fn, "buyer", {**SEARCH_PLACE, "name": f"Place {i}"})["statusCode"] == 200
+    assert add_place(fn, "buyer", {**SEARCH_PLACE, "name": "One more"})["statusCode"] == 400
+
+
+# My lifestyle: places saved from Search and Discovered (kind "place").
+SEARCH_PLACE = {"source": "search", "name": "Sunrise Yoga", "address": "1 Main St, Media, PA", "category": "FitnessCenter",
+                "latitude": 39.9187, "longitude": -75.3877, "phone": "+1 610 555 0100", "url": "https://sunrise.example"}
+FOUND_PLACE = {"source": "discovered", "areaZip": "19060", "ID": 2026113001, "kind": "place", "topic": "yoga",
+               "place": "Lotus Studio", "placeType": "Yoga studio", "addressOrArea": "Glen Mills, PA", "rating": "4.8",
+               "mapsUrl": "https://www.google.com/maps/search/?api=1&query=Lotus", "addressLat": "39.88", "addressLng": "-75.5"}
+
+
+def add_place(fn, user, place, caller=None):
+    return fn.lambda_handler(as_user(post({"userId": user, "kind": "place", "place": place}), caller or user), None)
+
+
+@mock_aws
+def test_my_lifestyle_places_save_list_remove():
+    _, fn = setup()
+    first = add_place(fn, "buyer", SEARCH_PLACE)
+    assert first["statusCode"] == 200
+    search_id = body(first)["placeId"]
+    assert search_id.startswith("s-")
+    assert body(add_place(fn, "buyer", {**SEARCH_PLACE, "phone": "x"}))["placeId"] == search_id, "same place twice is one"
+    found = body(add_place(fn, "buyer", FOUND_PLACE))
+    assert found["placeId"] == "d-19060-2026113001"
+
+    items = body(get(fn, "buyer", "place"))["Items"]
+    assert [i["placeId"] for i in items] == ["d-19060-2026113001", search_id], "newest first"
+    assert items[0]["place"]["place"] == "Lotus Studio" and items[0]["place"]["latitude"] == 39.88
+    assert items[1]["place"]["name"] == "Sunrise Yoga" and items[1]["place"]["url"] == "https://sunrise.example"
+    assert body(get(fn, "buyer", "seller"))["Items"] == [], "places are kept apart from favourite sellers"
+
+    assert remove(fn, "buyer", "place", search_id)["statusCode"] == 200
+    assert [i["placeId"] for i in body(get(fn, "buyer", "place"))["Items"]] == ["d-19060-2026113001"]
+
+
+@mock_aws
+def test_my_lifestyle_places_are_private_validated_and_capped():
+    _, fn = setup()
+    assert add_place(fn, "buyer", SEARCH_PLACE, caller="mallory")["statusCode"] == 403
+    assert get(fn, "buyer", "place", caller="mallory")["statusCode"] == 403
+    for bad in (None, "x", {"source": "web", "name": "A", "latitude": 1, "longitude": 1},
+                {"source": "search", "name": "No position"},
+                {"source": "search", "name": "Far", "latitude": 95, "longitude": 1},
+                {"source": "discovered", "areaZip": "../x", "ID": 1, "place": "A"},
+                {"source": "discovered", "areaZip": "19060", "ID": 1}):
+        assert add_place(fn, "buyer", bad)["statusCode"] == 400, bad
+    saved = add_place(fn, "buyer", {**SEARCH_PLACE, "url": "javascript:alert(1)", "name": "N" * 500, "extra": "dropped"})
+    place = body(get(fn, "buyer", "place"))["Items"][0]["place"]
+    assert "url" not in place and "extra" not in place and len(place["name"]) == 120
+    assert body(saved)["placeId"]
+    for i in range(49):
+        assert add_place(fn, "buyer", {**SEARCH_PLACE, "name": f"Place {i}"})["statusCode"] == 200
+    assert add_place(fn, "buyer", {**SEARCH_PLACE, "name": "One more"})["statusCode"] == 400
