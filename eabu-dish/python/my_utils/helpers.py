@@ -400,7 +400,7 @@ PUBLIC_LISTING_FIELDS = ("ID", "zipcode", "userId", "title", "description",
 # Sellers may add up to four pictures to each service listing. They live in the
 # (private) picture bucket at listings/{category}/{ID}/{slot}.jpg, and the listing
 # row records each one as picture1..picture4 = upload time.
-LISTING_CATEGORIES = ("eat", "live", "move", "lifestyle")
+LISTING_CATEGORIES = ("eat", "live", "move", "lifestyle", "other")
 PICTURE_SLOTS = ("1", "2", "3", "4")
 PICTURE_URL_SECONDS = 3600
 _s3_client = None
@@ -567,12 +567,13 @@ PROVIDER_TABLE_ENV = {
     "live": ("LIVE_PROVIDER_TABLE_NAME", "eabu-live-provider"),
     "move": ("MOVE_PROVIDER_TABLE_NAME", "eabu-move-provider"),
     "lifestyle": ("LIFESTYLE_PROVIDER_TABLE_NAME", "eabu-lifestyle-provider"),
+    "other": ("OTHER_PROVIDER_TABLE_NAME", "eabu-other-provider"),  # Something else (2.7.2), sellers only
 }
 _provider_tables = {}
 
 
 def provider_tables() -> dict:
-    """{category: Table} for the four seller post tables (created once per container)."""
+    """{category: Table} for the five seller post tables (created once per container)."""
     if not _provider_tables:
         ddb = boto3.resource("dynamodb", region_name=os.environ.get("REGION_NAME", "us-east-1"))
         for category, (env, default) in PROVIDER_TABLE_ENV.items():

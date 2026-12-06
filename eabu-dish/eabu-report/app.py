@@ -37,7 +37,7 @@ REASONS = {
     "unsafe": "Harassment or unsafe behaviour",
     "other": "Something else",
 }
-CATEGORIES = ("eat", "live", "move", "lifestyle", "")
+CATEGORIES = ("eat", "live", "move", "lifestyle", "other", "")
 USER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_@.+:-]{1,128}$")
 MAX_DETAILS = 1000
 MAX_TITLE = 200

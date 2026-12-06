@@ -1,7 +1,7 @@
 """Up to four pictures per seller service listing or ad: upload (replacing that slot) or delete.
 
 POST   /listing-picture
-       body {"category": "eat|live|move|lifestyle|ad", "zipcode", "itemId", "slot": "1"-"4",
+       body {"category": "eat|live|move|lifestyle|other|ad", "zipcode", "itemId", "slot": "1"-"4",
              "picture": <base64 image>, "cover": true (optional)}
        Without "picture" but with "cover": true, it only makes that slot's existing picture the
        cover (404 if the slot is empty).
@@ -45,6 +45,7 @@ TABLE_ENV = {
     "live": ("LIVE_PROVIDER_TABLE_NAME", "eabu-live-provider"),
     "move": ("MOVE_PROVIDER_TABLE_NAME", "eabu-move-provider"),
     "lifestyle": ("LIFESTYLE_PROVIDER_TABLE_NAME", "eabu-lifestyle-provider"),
+    "other": ("OTHER_PROVIDER_TABLE_NAME", "eabu-other-provider"),
     helpers.AD_PICTURE_CATEGORY: ("AD_TABLE_NAME", "eabu-advertisement"),
 }
 OWNER_FIELD = {helpers.AD_PICTURE_CATEGORY: "ownerUserId"}  # listings: userId

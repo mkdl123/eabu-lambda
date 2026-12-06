@@ -215,7 +215,7 @@ def test_balance_reports_the_last_30_days_per_category(monkeypatch):
     seller_post("eat")
     seller_post("move")
     info = balance("seller")
-    assert info["used"] == {"eat": 2, "live": 0, "move": 1, "lifestyle": 0}
+    assert info["used"] == {"eat": 2, "live": 0, "move": 1, "lifestyle": 0, "other": 0}
     assert info["usedTotal"] == 3 and info["freeLimit"] == 15
     assert info["canPost"] is True and "nextPostOn" not in info and info["canBuyMore"] is False
     assert info["contactEmail"] == "contact@eabu.net"

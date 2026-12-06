@@ -17,6 +17,7 @@ EAT_PROVIDER_TABLE_NAME = "eabu-eat-provider"
 LIVE_PROVIDER_TABLE_NAME = "eabu-live-provider"
 MOVE_PROVIDER_TABLE_NAME = "eabu-move-provider"
 LIFESTYLE_PROVIDER_TABLE_NAME = "eabu-lifestyle-provider"
+OTHER_PROVIDER_TABLE_NAME = "eabu-other-provider"
 
 # Existing index (if you still use it elsewhere)
 ITEM_ID_INDEX_NAME = "itemId-index"
@@ -32,6 +33,8 @@ def _resolve_table_name(service_category: str) -> str:
         return os.environ.get("LIVE_PROVIDER_TABLE_NAME", LIVE_PROVIDER_TABLE_NAME)
     if service_category == "Lifestyle":
         return os.environ.get("LIFESTYLE_PROVIDER_TABLE_NAME", LIFESTYLE_PROVIDER_TABLE_NAME)
+    if service_category == "Other":
+        return os.environ.get("OTHER_PROVIDER_TABLE_NAME", OTHER_PROVIDER_TABLE_NAME)
     return os.environ.get("MOVE_PROVIDER_TABLE_NAME", MOVE_PROVIDER_TABLE_NAME)
 
 
@@ -119,7 +122,7 @@ def lambda_handler(event, context):
         )
 
     # The listing now lives another POST_TTL_DAYS; give its pictures the same.
-    category = {"Eat": "eat", "Live": "live", "Lifestyle": "lifestyle"}.get(payload.get("serviceCategory"), "move")
+    category = {"Eat": "eat", "Live": "live", "Lifestyle": "lifestyle", "Other": "other"}.get(payload.get("serviceCategory"), "move")
     helpers.refresh_listing_pictures(updated, category)
 
     return helpers._response(200, {"message": "Item updated", "itemId": item_id,  "createdAt": created_at})

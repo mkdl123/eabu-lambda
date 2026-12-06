@@ -41,6 +41,7 @@ USER_POOL_ID = os.environ.get("USER_POOL_ID", "us-east-1_G0VobzUMd")
 IDENTITY_POOL_ID = os.environ.get("IDENTITY_POOL_ID", "")
 BUCKET = os.environ.get("IDENTITY_BUCKET_NAME", "eabu-identity-pictures")
 CATEGORIES = ("eat", "live", "move", "lifestyle")
+SELLER_ONLY_CATEGORIES = ("other",)  # Something else: seller posts (+ interest, ratings), no requests or offers
 
 dynamodb = boto3.resource("dynamodb", region_name=REGION)
 s3 = boto3.client("s3", region_name=REGION)
@@ -52,15 +53,15 @@ def _table(env, default):
     return dynamodb.Table(os.environ.get(env, default))
 
 
-def _tables(kind):
-    return {c: _table(f"{c.upper()}_{kind.upper()}_TABLE_NAME", f"eabu-{c}-{kind}") for c in CATEGORIES}
+def _tables(kind, categories=CATEGORIES):
+    return {c: _table(f"{c.upper()}_{kind.upper()}_TABLE_NAME", f"eabu-{c}-{kind}") for c in categories}
 
 
 consumer_tables = _tables("consumer")
-provider_tables = _tables("provider")
+provider_tables = _tables("provider", CATEGORIES + SELLER_ONLY_CATEGORIES)
 offer_tables = _tables("offer")
-interested_tables = _tables("interested")
-rated_tables = _tables("rated")
+interested_tables = _tables("interested", CATEGORIES + SELLER_ONLY_CATEGORIES)
+rated_tables = _tables("rated", CATEGORIES + SELLER_ONLY_CATEGORIES)
 favourites = _table("FAVOURITES_TABLE_NAME", "eabu-favourites")
 ads = _table("AD_TABLE_NAME", "eabu-advertisement")
 credits = _table("POST_CREDITS_TABLE_NAME", "eabu-post-credits")
@@ -133,16 +134,17 @@ def delete_user(user_id: str) -> dict:
     counts = {}
     email = _account_email(user_id)
 
-    for category in CATEGORIES:
-        # Buyer requests, and the offers sellers made on them.
-        requests = _own_posts(consumer_tables[category], user_id)
-        counts[f"{category}_requests"] = _delete_rows(consumer_tables[category], requests, ("zipcode", "ID"))
-        received = helpers.query_all(offer_tables[category], IndexName="userId-index",
-                                     KeyConditionExpression=Key("userId").eq(user_id))["Items"]
-        # Offers this user made as a seller (no index on pUserId; offer tables are small).
-        made = _scan_all(offer_tables[category], FilterExpression=Attr("pUserId").eq(user_id))
-        offers = {(o["zipcode"], o["ID"]): o for o in received + made if int(o.get("ID", 0)) != 100}
-        counts[f"{category}_offers"] = _delete_rows(offer_tables[category], list(offers.values()), ("zipcode", "ID"))
+    for category in CATEGORIES + SELLER_ONLY_CATEGORIES:
+        if category in consumer_tables:
+            # Buyer requests, and the offers sellers made on them.
+            requests = _own_posts(consumer_tables[category], user_id)
+            counts[f"{category}_requests"] = _delete_rows(consumer_tables[category], requests, ("zipcode", "ID"))
+            received = helpers.query_all(offer_tables[category], IndexName="userId-index",
+                                         KeyConditionExpression=Key("userId").eq(user_id))["Items"]
+            # Offers this user made as a seller (no index on pUserId; offer tables are small).
+            made = _scan_all(offer_tables[category], FilterExpression=Attr("pUserId").eq(user_id))
+            offers = {(o["zipcode"], o["ID"]): o for o in received + made if int(o.get("ID", 0)) != 100}
+            counts[f"{category}_offers"] = _delete_rows(offer_tables[category], list(offers.values()), ("zipcode", "ID"))
 
         # Seller services, their pictures, and the interest/rating records on them.
         services = _own_posts(provider_tables[category], user_id)

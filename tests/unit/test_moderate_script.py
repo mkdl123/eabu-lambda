@@ -21,8 +21,10 @@ def load_script():
 def setup():
     ddb = boto3.resource("dynamodb", region_name="us-east-1")
     t = {}
-    for cat in ("eat", "live", "move", "lifestyle"):
+    for cat in ("eat", "live", "move", "lifestyle", "other"):
         for role in ("provider", "consumer", "offer"):
+            if cat == "other" and role != "provider":  # Something else: seller listings only
+                continue
             name = f"eabu-{cat}-{role}"
             ddb.create_table(TableName=name, BillingMode="PAY_PER_REQUEST",
                              KeySchema=[{"AttributeName": "zipcode", "KeyType": "HASH"},

@@ -126,6 +126,47 @@ def blocked_text_message(field: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------
+# Items not allowed (the "Something else" seller category, where items can be listed as well as
+# services). Whole words after look-alikes, like the sexual words; kept to words with no everyday
+# meaning in a listing ("gun" isn't here: glue gun, nail gun, massage gun; "weed" isn't: lawn care;
+# alcohol isn't: wine glasses). The post form lists what isn't allowed; Report/Block is the backstop.
+PROHIBITED_ITEM_WORDS = {
+    # weapons
+    "firearm", "handgun", "rifle", "pistol", "shotgun", "revolver", "ammo", "ammunition", "ar15",
+    "silencer", "taser",
+    # drugs
+    "marijuana", "cannabis", "cocaine", "heroin", "fentanyl", "meth", "methamphetamine", "mdma",
+    "ecstasy", "xanax", "oxycodone", "oxycontin", "percocet", "adderall", "codeine", "ketamine",
+    "lsd", "psilocybin", "shrooms", "thc", "opioid", "opiate",
+    # tobacco and vaping
+    "cigarette", "cigar", "tobacco", "nicotine", "vape", "vaping", "juul",
+}
+
+
+def _item_word_prohibited(word: str) -> bool:
+    if word in PROHIBITED_ITEM_WORDS:
+        return True
+    return any(word.endswith(sfx) and word[: -len(sfx)] in PROHIBITED_ITEM_WORDS for sfx in ("es", "s"))
+
+
+def prohibited_item_field(payload: dict, fields=("title", "description")):
+    """The first field naming an item that can't be listed (weapons, drugs, tobacco), or None."""
+    for field in fields:
+        text = payload.get(field)
+        if not isinstance(text, str) or not text:
+            continue
+        for form in _forms(text):
+            if any(_item_word_prohibited(w) for w in _NON_WORD.sub(" ", form).split()):
+                return field
+    return None
+
+
+def prohibited_item_message(field: str) -> str:
+    return (f"Your {field} mentions something that can't be listed on Eabu. "
+            "Weapons, drugs, alcohol, tobacco and vaping products aren't allowed.")
+
+
+# ---------------------------------------------------------------------------------------
 # Pictures
 
 # Rekognition labels that block a picture. Names from both the current (v7) and the older

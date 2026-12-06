@@ -10,6 +10,9 @@ GET    /favourites-feed/{userId}/{kind}?zip=12345&nearby=1
                                                    of ?zip (not the user's own), favourites flagged with
                                                    isFavourite
 
+Something else (2.7.2): seller feeds also read eabu-other-provider (category "other") when the app
+sends ?other=1 (2.7.2+); older builds don't get those posts.
+
 Search on Home: the nearby and guest feeds take ?q= (e.g. "indian food", "dog walker") and then
 return only the posts that match, best match first (my_utils/search.py), paged and capped as usual.
 A search isn't counted as an app open.
@@ -93,6 +96,16 @@ PLACE_URL_FIELDS = ("url", "mapsUrl", "sourceUrl", "ticketUrl", "imageUrl")
 PLACE_SOURCES = ("search", "discovered")
 USER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_@.+:-]{1,128}$")
 CATEGORIES = ("eat", "live", "move", "lifestyle")
+# "Something else" (2.7.2): seller posts only (no buyer requests). Sent only to app builds that know it
+# (?other=1), since older builds would show these posts with no category.
+SELLER_ONLY_CATEGORIES = ("other",)
+
+
+def _categories(event, kind):
+    """The post tables a feed reads: the four, plus Something else for sellers' posts when the app asks."""
+    query = event.get("queryStringParameters") or {}
+    wants_other = str(query.get("other") or "").lower() in ("1", "true", "yes")
+    return CATEGORIES + SELLER_ONLY_CATEGORIES if kind == "seller" and wants_other else CATEGORIES
 # seller -> their service listings (provider tables); buyer -> their requests (consumer tables)
 ROLE_TABLE = {"seller": "PROVIDER", "buyer": "CONSUMER"}
 NEARBY_MAX_POSTS = 200  # only when not paging
@@ -350,7 +363,7 @@ def _finish(posts, map_only, limit, after, default_cap=None, query=None):
 
 
 def _attach_pictures(posts):
-    for category in CATEGORIES:
+    for category in CATEGORIES + SELLER_ONLY_CATEGORIES:
         helpers.attach_picture_urls([p for p in posts if p["category"] == category], category)
 
 
@@ -370,7 +383,7 @@ def feed(event, user_id, kind):
     for fav in _list(user_id, kind):
         if fav["favUserId"] in blocked:
             continue
-        for category in CATEGORIES:
+        for category in _categories(event, kind):
             table = _table_for(kind, category)
             kwargs = {"IndexName": "userId-index",
                       "KeyConditionExpression": Key("userId").eq(fav["favUserId"]),
@@ -435,7 +448,7 @@ def nearby_feed(event, user_id, kind, zip_code):
     skip = _blocked_ids(user_id) | {user_id}
     cutoff = helpers.days_ago_cutoff(FEED_DAYS)
     posts = []
-    for category in CATEGORIES:
+    for category in _categories(event, kind):
         found = [{k: i[k] for k in FEED_FIELDS if k in i}
                  for i in _recent_posts(_table_for(kind, category), cutoff) if i.get("userId") not in skip]
         found = helpers.within_miles(zip_code, found)
@@ -480,7 +493,7 @@ def guest_feed(event):
         helpers.count_open(event, zip_code)  # guest Home opened (first page)
     cutoff = helpers.days_ago_cutoff(FEED_DAYS)
     posts = []
-    for category in CATEGORIES:
+    for category in _categories(event, kind):
         found = [{k: i[k] for k in FEED_FIELDS if k in i} for i in _recent_posts(_table_for(kind, category), cutoff)]
         found = helpers.within_miles(zip_code, found)
         posts += [{**p, "category": category} for p in found]

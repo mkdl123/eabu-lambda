@@ -334,7 +334,8 @@ def post_score(post, parsed):
         if t["level"] == BROAD:
             score += category in t["categories"]
         else:
-            score += category in t["categories"] and bool(t["re"].search(text))
+            # A "Something else" post can be anything, so its words count whatever the term's category.
+            score += (category in t["categories"] or category == "other") and bool(t["re"].search(text))
     score += sum(1 for w in parsed["words"] if _word_re(w).search(text))
     return score
 

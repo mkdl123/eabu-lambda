@@ -47,6 +47,8 @@ ROUTES=(
   "POST /offer-lifestyle LifestyleOfferFunction"
   "GET /offer-lifestyle/{userId}/{itemId} ConsumerReceivedLifestyleOfferFunction"
   "GET /provider-my-lifestyle-services/{userId} ProviderMyLifestyleServicesFunction"
+  "POST /eabu-other ProviderPostOtherFunction"
+  "GET /provider-my-other-services/{userId} ProviderMyOtherServicesFunction"
   "POST /profile-picture EabuProfilePictureFunction"
   "DELETE /profile-picture/{userId} EabuProfilePictureFunction"
   "POST /listing-picture EabuListingPictureFunction"

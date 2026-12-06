@@ -30,9 +30,9 @@ SECRET_PARAM = os.environ.get("SHARE_SECRET_PARAM", "/eabu/share-link-secret")
 DESC_MAX = 300
 KINDS = {"seller": ("s", "PROVIDER"), "buyer": ("b", "CONSUMER")}
 KIND_BY_CODE = {code: kind for kind, (code, _) in KINDS.items()}
-CATEGORY_LABEL = {"eat": "Food", "live": "Household", "move": "Transport", "lifestyle": "Lifestyle"}
+CATEGORY_LABEL = {"eat": "Food", "live": "Household", "move": "Transport", "lifestyle": "Lifestyle", "other": "Other"}
 ZIP_RE = re.compile(r"^[A-Za-z0-9]{1,10}$")
-TOKEN_RE = re.compile(r"^([sb])-(eat|live|move|lifestyle)-([A-Za-z0-9]{1,10})-([0-9]{1,12})-([0-9a-f]{20})$")
+TOKEN_RE = re.compile(r"^([sb])-(eat|live|move|lifestyle|other)-([A-Za-z0-9]{1,10})-([0-9]{1,12})-([0-9a-f]{20})$")
 
 dynamodb = boto3.resource("dynamodb", region_name=REGION)
 ssm = boto3.client("ssm", region_name=REGION)
@@ -89,6 +89,8 @@ def _share_link(event):
         item_id = int(payload.get("ID"))
     except (TypeError, ValueError):
         item_id = None
+    if kind == "buyer" and category == "other":  # Something else has seller posts only
+        category = None
     if kind not in KINDS or category not in CATEGORY_LABEL or not ZIP_RE.match(zipcode) or not item_id or item_id <= 0:
         return helpers._response(400, {"msg": "kind, category, zipcode and ID are required"})
     if item_id == 100:  # the counter row, not a post

@@ -37,6 +37,11 @@ def setup(monkeypatch):
         for kind in ("interested", "rated"):
             t[f"{c}-{kind}"] = make_table(ddb, f"eabu-{c}-{kind}", [("ID", "HASH"), ("cUserId", "RANGE")],
                                           [("ID", "N"), ("cUserId", "S")])
+    # Something else: seller posts, interest and ratings only.
+    t["other-provider"] = make_table(ddb, "eabu-other-provider", post_keys, post_attrs, [user_idx])
+    for kind in ("interested", "rated"):
+        t[f"other-{kind}"] = make_table(ddb, f"eabu-other-{kind}", [("ID", "HASH"), ("cUserId", "RANGE")],
+                                        [("ID", "N"), ("cUserId", "S")])
     t["favourites"] = make_table(ddb, "eabu-favourites", [("userId", "HASH"), ("favKey", "RANGE")],
                                  [("userId", "S"), ("favKey", "S")])
     t["ads"] = make_table(ddb, "eabu-advertisement", post_keys, post_attrs[:2])
@@ -65,6 +70,8 @@ def setup(monkeypatch):
             t[f"{c}-consumer"].put_item(Item={"zipcode": "19060", "ID": base, "userId": user})
             t[f"{c}-provider"].put_item(Item={"zipcode": "19060", "ID": base + 1, "userId": user, "picture1": "t"})
             s3.put_object(Bucket=BUCKET, Key=f"listings/{c}/{base + 1}/1.jpg", Body=b"x")
+        t["other-provider"].put_item(Item={"zipcode": "19060", "ID": base + 2, "userId": user, "picture1": "t"})
+        s3.put_object(Bucket=BUCKET, Key=f"listings/other/{base + 2}/1.jpg", Body=b"x")
         s3.put_object(Bucket=BUCKET, Key=f"{user}/profile.jpg", Body=b"x")
         t["credits"].put_item(Item={"userId": user, "balance": 3})
         t["credits"].put_item(Item={"userId": f"tx#{user}", "ownerUserId": user, "posts": 15})
@@ -80,6 +87,8 @@ def setup(monkeypatch):
                                            "itemId": 10 if user == "bob" else 20})
             t[f"{c}-interested"].put_item(Item={"ID": theirs, "cUserId": user})
             t[f"{c}-rated"].put_item(Item={"ID": theirs, "cUserId": user})
+        t["other-interested"].put_item(Item={"ID": 22 if user == "alice" else 12, "cUserId": user})
+        t["other-rated"].put_item(Item={"ID": 22 if user == "alice" else 12, "cUserId": user})
         t["favourites"].put_item(Item={"userId": user, "favKey": f"seller#{other[user]}", "favUserId": other[user]})
     t["feedback"].put_item(Item={"createdAt": "2026-11-01", "ID": 1, "email": "alice@example.com "})
     t["feedback"].put_item(Item={"createdAt": "2026-11-02", "ID": 2, "email": "bob@example.com"})
@@ -110,6 +119,8 @@ def test_delete_account_removes_only_the_callers_data(monkeypatch):
         assert t[f"{c}-offer"].scan()["Count"] == 0, "offers alice made and offers made on her requests are gone"
         assert owners(t[f"{c}-interested"], "cUserId") == [], "bob's interest was on alice's deleted service"
         assert owners(t[f"{c}-rated"], "cUserId") == []
+    assert owners(t["other-provider"]) == ["bob"], "Something else posts go too"
+    assert owners(t["other-interested"], "cUserId") == [] and owners(t["other-rated"], "cUserId") == []
     assert owners(t["favourites"]) == [], "alice's favourites and bob's favourite of alice are gone"
     assert owners(t["ads"], "ownerUserId") == ["bob"]
     assert owners(t["identity"]) == ["bob"]
@@ -120,7 +131,7 @@ def test_delete_account_removes_only_the_callers_data(monkeypatch):
     assert "ownerUserId" not in credits["tx#alice"], "purchase record kept but unlinked"
     assert credits["tx#bob"]["ownerUserId"] == "bob"
     keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket=BUCKET).get("Contents", []))
-    assert keys == ["bob/profile.jpg"] + [f"listings/{c}/21/1.jpg" for c in sorted(CATS)]
+    assert keys == ["bob/profile.jpg"] + sorted([f"listings/{c}/21/1.jpg" for c in CATS] + ["listings/other/22/1.jpg"])
     assert t["delete"].scan()["Count"] == 0
     assert t["eat-consumer"].get_item(Key={"zipcode": "11111", "ID": 100}).get("Item"), "counter row kept"
 

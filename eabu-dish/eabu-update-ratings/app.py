@@ -17,12 +17,14 @@ EAT_PROVIDER_TABLE_NAME = os.environ.get("EAT_PROVIDER_TABLE_NAME", "eabu-eat-pr
 LIVE_PROVIDER_TABLE_NAME = os.environ.get("LIVE_PROVIDER_TABLE_NAME", "eabu-live-provider")
 MOVE_PROVIDER_TABLE_NAME = os.environ.get("MOVE_PROVIDER_TABLE_NAME", "eabu-move-provider")
 LIFESTYLE_PROVIDER_TABLE_NAME = os.environ.get("LIFESTYLE_PROVIDER_TABLE_NAME", "eabu-lifestyle-provider")
+OTHER_PROVIDER_TABLE_NAME = os.environ.get("OTHER_PROVIDER_TABLE_NAME", "eabu-other-provider")
 
 # New: rated tables
 EAT_RATED_TABLE_NAME = os.environ.get("EAT_RATED_TABLE_NAME", "eabu-eat-rated")
 LIVE_RATED_TABLE_NAME = os.environ.get("LIVE_RATED_TABLE_NAME", "eabu-live-rated")
 MOVE_RATED_TABLE_NAME = os.environ.get("MOVE_RATED_TABLE_NAME", "eabu-move-rated")
 LIFESTYLE_RATED_TABLE_NAME = os.environ.get("LIFESTYLE_RATED_TABLE_NAME", "eabu-lifestyle-rated")
+OTHER_RATED_TABLE_NAME = os.environ.get("OTHER_RATED_TABLE_NAME", "eabu-other-rated")
 
 REGION_NAME = os.environ.get("REGION_NAME", "us-east-1")
 
@@ -32,11 +34,13 @@ eat_table = dynamodb.Table(EAT_PROVIDER_TABLE_NAME)
 live_table = dynamodb.Table(LIVE_PROVIDER_TABLE_NAME)
 move_table = dynamodb.Table(MOVE_PROVIDER_TABLE_NAME)
 lifestyle_table = dynamodb.Table(LIFESTYLE_PROVIDER_TABLE_NAME)
+other_table = dynamodb.Table(OTHER_PROVIDER_TABLE_NAME)
 
 eat_rated_table = dynamodb.Table(EAT_RATED_TABLE_NAME)
 live_rated_table = dynamodb.Table(LIVE_RATED_TABLE_NAME)
 move_rated_table = dynamodb.Table(MOVE_RATED_TABLE_NAME)
 lifestyle_rated_table = dynamodb.Table(LIFESTYLE_RATED_TABLE_NAME)
+other_rated_table = dynamodb.Table(OTHER_RATED_TABLE_NAME)
 
 lambda_client = boto3.client("lambda", region_name=REGION_NAME)
 
@@ -50,6 +54,8 @@ def _get_table_for_provider(provider_type: str):
         return move_table, MOVE_PROVIDER_TABLE_NAME
     if normalized == "lifestyle":
         return lifestyle_table, LIFESTYLE_PROVIDER_TABLE_NAME
+    if normalized == "other":
+        return other_table, OTHER_PROVIDER_TABLE_NAME
     # default / "eat"
     return eat_table, EAT_PROVIDER_TABLE_NAME
 
@@ -63,6 +69,8 @@ def _get_rated_table_for_provider(provider_type: str):
         return move_rated_table, MOVE_RATED_TABLE_NAME
     if normalized == "lifestyle":
         return lifestyle_rated_table, LIFESTYLE_RATED_TABLE_NAME
+    if normalized == "other":
+        return other_rated_table, OTHER_RATED_TABLE_NAME
     # default / "eat"
     return eat_rated_table, EAT_RATED_TABLE_NAME
 

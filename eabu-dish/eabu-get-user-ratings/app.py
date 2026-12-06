@@ -14,6 +14,7 @@ EAT_PROVIDER_TABLE_NAME = os.environ.get("EAT_PROVIDER_TABLE_NAME", "eabu-eat-pr
 LIVE_PROVIDER_TABLE_NAME = os.environ.get("LIVE_PROVIDER_TABLE_NAME", "eabu-live-provider")
 MOVE_PROVIDER_TABLE_NAME = os.environ.get("MOVE_PROVIDER_TABLE_NAME", "eabu-move-provider")
 LIFESTYLE_PROVIDER_TABLE_NAME = os.environ.get("LIFESTYLE_PROVIDER_TABLE_NAME", "eabu-lifestyle-provider")
+OTHER_PROVIDER_TABLE_NAME = os.environ.get("OTHER_PROVIDER_TABLE_NAME", "eabu-other-provider")
 REGION_NAME = os.environ.get("REGION_NAME", "us-east-1")
 
 dynamodb = boto3.resource("dynamodb", region_name=REGION_NAME)
@@ -22,6 +23,7 @@ eat_table = dynamodb.Table(EAT_PROVIDER_TABLE_NAME)
 live_table = dynamodb.Table(LIVE_PROVIDER_TABLE_NAME)
 move_table = dynamodb.Table(MOVE_PROVIDER_TABLE_NAME)
 lifestyle_table = dynamodb.Table(LIFESTYLE_PROVIDER_TABLE_NAME)
+other_table = dynamodb.Table(OTHER_PROVIDER_TABLE_NAME)
 
 
 def _extract_puser_id(event) -> str:
@@ -127,9 +129,10 @@ def lambda_handler(event, context):
     live_ts, live_rc = _sum_ratings_for_user(live_table, pUserId)
     move_ts, move_rc = _sum_ratings_for_user(move_table, pUserId)
     lifestyle_ts, lifestyle_rc = _sum_ratings_for_user(lifestyle_table, pUserId)
+    other_ts, other_rc = _sum_ratings_for_user(other_table, pUserId)
 
-    total_stars = eat_ts + live_ts + move_ts + lifestyle_ts
-    total_ratings = eat_rc + live_rc + move_rc + lifestyle_rc
+    total_stars = eat_ts + live_ts + move_ts + lifestyle_ts + other_ts
+    total_ratings = eat_rc + live_rc + move_rc + lifestyle_rc + other_rc
 
     if total_ratings == 0:
         average_rating = 0.0

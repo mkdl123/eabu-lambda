@@ -24,7 +24,7 @@ changes something only shows what it would do until you add --yes.
                                                         # <posts> in any 30 days (normal is 15);
                                                         # `set-limit <userId> default --yes` undoes it
 
-category is eat, live, move or lifestyle. A listing is a seller's post, a request a buyer's.
+category is eat, live, move, lifestyle or other ("Something else": listings only). A listing is a seller's post, a request a buyer's.
 The report email shows the category, ZIP and ID. To delete an account and all its data
 for good, use scripts/delete_user.py instead.
 
@@ -47,7 +47,8 @@ AD_TABLE = "eabu-advertisement"
 DISCOVERED_TABLE = "eabu-discovered"
 POST_CREDITS_TABLE = "eabu-post-credits"
 POST_LIMIT = 15  # helpers.POST_LIMIT
-CATEGORIES = ("eat", "live", "move", "lifestyle")
+CATEGORIES = ("eat", "live", "move", "lifestyle", "other")
+BUYER_CATEGORIES = ("eat", "live", "move", "lifestyle")  # "other" has seller listings only
 ROLES = {"listing": "provider", "request": "consumer"}
 PICTURE_SLOTS = ("1", "2", "3", "4")
 COUNTER_ID = 100  # the sentinel counter row in every post table
@@ -100,6 +101,8 @@ def posts_of(user_id):
     out = []
     for category in CATEGORIES:
         for kind in ROLES:
+            if category not in BUYER_CATEGORIES and kind != "listing":
+                continue
             for item in _all(post_table(category, kind).query, IndexName="userId-index",
                              KeyConditionExpression=Key("userId").eq(user_id)):
                 if _num(item.get("ID")) != COUNTER_ID:
@@ -110,7 +113,7 @@ def posts_of(user_id):
 def offers_by(user_id):
     """Offers this user made as a seller (pUserId; the offer tables are small, so a scan is fine)."""
     out = []
-    for category in CATEGORIES:
+    for category in BUYER_CATEGORIES:
         for item in _all(offer_table(category).scan, FilterExpression=Attr("pUserId").eq(user_id)):
             out.append({**item, "_category": category})
     return out

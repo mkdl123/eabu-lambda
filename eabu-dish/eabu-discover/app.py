@@ -88,6 +88,7 @@ MAX_PER_SOURCE = 3      # a "best yoga near X" list page may back a few places
 EXPIRE_DAYS = 8
 AREA_ROW = 0
 POST_TABLES = [f"{c}_{r}" for c in ("EAT", "LIVE", "MOVE", "LIFESTYLE") for r in ("CONSUMER", "PROVIDER")]
+POST_TABLES.append("OTHER_PROVIDER")  # Something else: seller posts only
 LIMITS = {"name": 100, "place_type": 60, "address_or_area": 150, "what": 300, "rating_site": 40}
 
 # (topic, what to search for). All of them every week.

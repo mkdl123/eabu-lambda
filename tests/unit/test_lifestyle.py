@@ -34,6 +34,11 @@ def make_tables():
         for kind in ("interested", "rated"):
             tables[f"{category}-{kind}"] = table(
                 ddb, f"eabu-{category}-{kind}", [("ID", "HASH"), ("cUserId", "RANGE")], [("ID", "N"), ("cUserId", "S")])
+    # Something else (2.7.2): seller posts only.
+    tables["other-provider"] = table(ddb, "eabu-other-provider", keys, attrs, [user])
+    for kind in ("interested", "rated"):
+        tables[f"other-{kind}"] = table(
+            ddb, f"eabu-other-{kind}", [("ID", "HASH"), ("cUserId", "RANGE")], [("ID", "N"), ("cUserId", "S")])
     tables["lifestyle-offer"] = table(ddb, "eabu-lifestyle-offer", keys, attrs + [("itemId", "N")], [user, user_item])
     tables["post-credits"] = table(ddb, "eabu-post-credits", [("userId", "HASH")], [("userId", "S")])
     return tables
@@ -235,12 +240,25 @@ def test_template_grants_each_function_only_lifestyle_tables():
         assert f"CodeUri: eabu-dish/{folder}\n" in block
         assert os.path.exists(os.path.join(ROOT, "eabu-dish", folder, "app.py"))
         assert f"table/${{{table_param}TableName}}" in block
-        # The one exception: posting counts this month's free posts across all four seller
+        # The one exception: posting counts this month's free posts across all five seller
         # tables, a read-only Query on their userId-index.
-        block = re.sub(r"            # The free posts are counted across all four seller tables\.\n"
+        block = re.sub(r"            # The free posts are counted across all five seller tables\.\n"
                        r"            - Effect: Allow\n              Action:\n                - dynamodb:Query\n"
-                       r"              Resource:\n(?:                - .*userId-index'\n){4}", "", block)
-        assert not re.search(r"table/\$\{(Eat|Live|Move)", block), logical
+                       r"              Resource:\n(?:                - .*userId-index'\n){5}", "", block)
+        assert not re.search(r"table/\$\{(Eat|Live|Move|Other)", block), logical
+
+
+def test_template_grants_something_else_functions_only_their_table():
+    template = open(os.path.join(ROOT, "template.yaml")).read()
+    for logical, folder in (("ProviderPostOtherFunction", "provider-post-other"),
+                            ("ProviderMyOtherServicesFunction", "provider-my-other-services")):
+        block = re.search(rf"^  {logical}:\n(.*?)(?=^  \S|\Z)", template, re.M | re.S).group(1)
+        assert f"CodeUri: eabu-dish/{folder}\n" in block
+        assert "table/${OtherProviderTableName}" in block
+        block = re.sub(r"            # The free posts are counted across all five seller tables\.\n"
+                       r"            - Effect: Allow\n              Action:\n                - dynamodb:Query\n"
+                       r"              Resource:\n(?:                - .*userId-index'\n){5}", "", block)
+        assert not re.search(r"table/\$\{(Eat|Live|Move|Lifestyle)", block), logical
 
 
 @mock_aws
