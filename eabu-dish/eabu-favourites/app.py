@@ -102,10 +102,16 @@ SELLER_ONLY_CATEGORIES = ("other",)
 
 
 def _categories(event, kind):
-    """The post tables a feed reads: the four, plus Something else for sellers' posts when the app asks."""
+    """The post tables a feed reads: the four, plus Something else for sellers' posts when the app asks.
+    ?category=eat|live|move|lifestyle|other (the Buy screen's chips, 2.7.2) narrows it to that one; an
+    unknown or unavailable category means no posts rather than all of them."""
     query = event.get("queryStringParameters") or {}
     wants_other = str(query.get("other") or "").lower() in ("1", "true", "yes")
-    return CATEGORIES + SELLER_ONLY_CATEGORIES if kind == "seller" and wants_other else CATEGORIES
+    tables = CATEGORIES + SELLER_ONLY_CATEGORIES if kind == "seller" and wants_other else CATEGORIES
+    only = str(query.get("category") or "").strip().lower()
+    if only:
+        return tuple(c for c in tables if c == only)
+    return tables
 # seller -> their service listings (provider tables); buyer -> their requests (consumer tables)
 ROLE_TABLE = {"seller": "PROVIDER", "buyer": "CONSUMER"}
 NEARBY_MAX_POSTS = 200  # only when not paging

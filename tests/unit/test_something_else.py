@@ -87,6 +87,18 @@ def test_home_feed_sends_something_else_only_to_apps_that_ask():
     assert feed({"other": "1"}) == [("other", "Handmade wooden toys")]
     assert feed({"other": "1", "q": "wooden toys"}) == [("other", "Handmade wooden toys")]
 
+    # The Buy screen's chips (?category=) show one category; an unknown one shows nothing.
+    from datetime import datetime
+    ddb.Table("eabu-eat-provider").put_item(Item={
+        "zipcode": ZIP, "ID": 101, "userId": "cook", "title": "Sunday biryani", "description": "x",
+        "createdAt": datetime.now().isoformat(), "phone": ""})
+    fn._scan_cache.clear()  # a warm container reuses table scans for 60 s
+    assert sorted(feed({"other": "1"})) == [("eat", "Sunday biryani"), ("other", "Handmade wooden toys")]
+    assert feed({"other": "1", "category": "eat"}) == [("eat", "Sunday biryani")]
+    assert feed({"other": "1", "category": "other"}) == [("other", "Handmade wooden toys")]
+    assert feed({"category": "other"}) == [], "Something else still needs other=1"
+    assert feed({"other": "1", "category": "bogus"}) == []
+
 
 @mock_aws
 def test_ratings_count_something_else_listings():
