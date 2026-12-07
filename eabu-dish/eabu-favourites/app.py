@@ -187,7 +187,7 @@ def list_favourites(event, user_id, kind):
     if denied:
         return denied
     if kind == "topics":
-        row = favourites.get_item(Key={"userId": user_id, "favKey": TOPICS_KEY}).get("Item") or {}
+        row = next(iter(_list(user_id, "topics")), {})  # Query (the function's policy has no GetItem)
         picks = [t for t in row.get("topics") or [] if t in TOP_RATED_TOPICS]
         return _json(200, {"topics": picks or None, "all": list(TOP_RATED_TOPICS)})
     rows = _list(user_id, kind)
