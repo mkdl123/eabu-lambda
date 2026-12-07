@@ -362,3 +362,21 @@ def test_top_rated_topics_save_read_reset():
     assert get(fn, "buyer", "topics", caller="mallory")["statusCode"] == 403
     assert remove(fn, "buyer", "topics", "mine")["statusCode"] == 200
     assert body(get(fn, "buyer", "topics"))["topics"] is None
+
+
+@mock_aws
+def test_top_rated_copied_chips():
+    _, fn = setup()
+    save = lambda items: fn.lambda_handler(as_user(post({"userId": "buyer", "kind": "topics", "items": items}), "buyer"), None)
+    r = save(["chip:food|☕ Coffee", "yoga", "chip:food|☕ Coffee", "chip:bogus|X", "chip:home|", "chip:move|<b>",
+              "chip:home|" + "x" * 41, "nonsense", "chip:home|🔧 Plumber"])
+    assert r["statusCode"] == 200
+    assert body(r)["items"] == ["chip:food|☕ Coffee", "yoga", "chip:home|🔧 Plumber"]
+    got = body(get(fn, "buyer", "topics"))
+    assert got["items"] == ["chip:food|☕ Coffee", "yoga", "chip:home|🔧 Plumber"]
+    assert got["topics"] == ["yoga"], "older builds see only the topics"
+    only_chips = save(["chip:food|🍕 Pizza"])
+    assert only_chips["statusCode"] == 200 and body(get(fn, "buyer", "topics"))["topics"] is None
+    assert save(["chip:food|%d" % i for i in range(40)]).get("statusCode") == 200
+    assert len(body(get(fn, "buyer", "topics"))["items"]) == 30
+    assert save(["chip:nope|A"])["statusCode"] == 400

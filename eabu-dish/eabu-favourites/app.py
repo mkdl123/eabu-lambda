@@ -86,6 +86,28 @@ KINDS = ("seller", "buyer", "blocked", "place", "topics")
 # matches it). No row = the default (all of them).
 TOP_RATED_TOPICS = ("eat", "fitness", "yoga", "beauty", "pets", "dogparks", "household", "transport")
 TOPICS_KEY = "topics#mine"
+# Chips copied from Explore's categories (2.7.2, build 115+): "chip:<group>|<label>", e.g. "chip:food|☕ Coffee";
+# the app looks the search up by group and label. Kept in one ordered list with the topics ("items").
+CHIP_GROUPS = ("food", "home", "move", "lifestyle")
+MAX_TOP_ITEMS = 30
+MAX_CHIP_LABEL = 40
+
+
+def _top_item(value):
+    """A known topic or a well-formed copied chip, else None."""
+    if not isinstance(value, str):
+        return None
+    if value in TOP_RATED_TOPICS:
+        return value
+    if not value.startswith("chip:"):
+        return None
+    group, sep, label = value[5:].partition("|")
+    label = label.strip()
+    if not sep or group not in CHIP_GROUPS or not label or len(label) > MAX_CHIP_LABEL:
+        return None
+    if any(ord(ch) < 32 or ch in "<>" for ch in label):
+        return None
+    return f"chip:{group}|{label}"
 FEED_KINDS = ("seller", "buyer")
 MAX_FAVOURITES = 50
 MAX_BLOCKED = 500
@@ -188,8 +210,10 @@ def list_favourites(event, user_id, kind):
         return denied
     if kind == "topics":
         row = next(iter(_list(user_id, "topics")), {})  # Query (the function's policy has no GetItem)
-        picks = [t for t in row.get("topics") or [] if t in TOP_RATED_TOPICS]
-        return _json(200, {"topics": picks or None, "all": list(TOP_RATED_TOPICS)})
+        items = [i for i in (row.get("items") or row.get("topics") or []) if _top_item(i)]
+        picks = [t for t in items if t in TOP_RATED_TOPICS]
+        # topics: for builds 113-114, which know only topics (none kept = they show all).
+        return _json(200, {"topics": picks or None, "items": items or None, "all": list(TOP_RATED_TOPICS)})
     rows = _list(user_id, kind)
     if kind == "place":  # newest first, with what was saved
         rows.sort(key=lambda i: i.get("createdAt") or "", reverse=True)
@@ -209,7 +233,7 @@ def add_favourite(event):
     if kind == "place":
         return add_place(event, user_id, body.get("place"))
     if kind == "topics":
-        return save_topics(event, user_id, body.get("topics"))
+        return save_topics(event, user_id, body.get("items") if "items" in body else body.get("topics"))
     denied = _check(event, user_id, kind, fav)
     if denied:
         return denied
@@ -288,22 +312,26 @@ def add_place(event, user_id, raw):
 
 
 def save_topics(event, user_id, raw):
-    """POST /favourites {"userId", "kind": "topics", "topics": [...]}: replaces the user's Top rated picks
-    (known topics only, in the given order, at least one). DELETE /favourites/{userId}/topics/mine resets."""
+    """POST /favourites {"userId", "kind": "topics", "items": [...]}: replaces the user's Top rated picks, topics
+    and copied chips in the given order (at least one, up to MAX_TOP_ITEMS); builds 113-114 send "topics"
+    (topics only). DELETE /favourites/{userId}/topics/mine resets."""
     denied = _check(event, user_id, "topics")
     if denied:
         return denied
     if not isinstance(raw, list):
         return helpers._response(400, {"msg": "topics must be a list"})
-    picks = []
-    for t in raw:
-        if isinstance(t, str) and t in TOP_RATED_TOPICS and t not in picks:
-            picks.append(t)
-    if not picks:
-        return helpers._response(400, {"msg": "Pick at least one topic"})
-    favourites.put_item(Item={"userId": user_id, "favKey": TOPICS_KEY, "kind": "topics", "topics": picks,
-                              "updatedAt": datetime.now(timezone.utc).isoformat()})
-    return _json(200, {"message": "Saved", "topics": picks})
+    items = []
+    for value in raw[:MAX_TOP_ITEMS * 2]:
+        item = _top_item(value)
+        if item and item not in items:
+            items.append(item)
+    items = items[:MAX_TOP_ITEMS]
+    if not items:
+        return helpers._response(400, {"msg": "Pick at least one"})
+    topics = [i for i in items if i in TOP_RATED_TOPICS]
+    favourites.put_item(Item={"userId": user_id, "favKey": TOPICS_KEY, "kind": "topics", "items": items,
+                              "topics": topics, "updatedAt": datetime.now(timezone.utc).isoformat()})
+    return _json(200, {"message": "Saved", "topics": topics or None, "items": items})
 
 
 def remove_favourite(event, user_id, kind, fav):
