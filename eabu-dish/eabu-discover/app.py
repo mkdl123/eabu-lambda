@@ -19,6 +19,11 @@ Area run (that payload) saves up to about 36 cards for the week:
     rating of at least MIN_RATING with enough reviews on a specific https page, it passes the
     content filter, and it wasn't shown in the last SKIP_DAYS days, so each week brings a
     different set.
+  - Sales this week (2026-12-06, a second, smaller Claude call, ask_sales): up to MAX_SALES local,
+    in-person, dated sales (store closing, warehouse, sample, outlet, estate, yard or community sales)
+    backed by a specific https page dated within SALE_SOURCE_DAYS and not yet over. Cards are
+    topic "sales", kind "sale"; GET /discovered sends them only with ?v=4 (app 2.7.2+). A sale isn't
+    skipped in later weeks while it is still on (unlike places).
   - Events this week (Ticketmaster Discovery API, music and arts & theatre within AREA_MILES),
     up to MAX_EVENTS. Skipped while the key isn't in SSM.
   - What people searched for on Home in the area over the last 4 weeks (search.popular_searches,
@@ -78,6 +83,11 @@ SKIP_DAYS = 14          # a place shown in the last 2 weeks isn't shown again
 EAT_PLACES = 12
 LIFESTYLE_PER_TOPIC = 5
 MAX_EVENTS = 4
+MAX_SALES = 6
+SALE_SOURCE_DAYS = 14       # the page announcing a sale must be this recent
+SALE_SEARCHES = 10
+SALE_FETCHES = 6
+SALE_KINDS = ["store_closing", "warehouse", "sample", "outlet", "estate", "yard", "community", "clearance"]
 EVENT_DAYS = 7
 MIN_RATING = 3.0
 MIN_REVIEWS = {"eat": 50, "lifestyle": 15}   # small studios and vets have fewer reviews
@@ -198,6 +208,60 @@ Rules:
   kind of place, or another town nearby) before stopping. Every pick must still meet the rules above.
 
 When done searching, call save_places once with your picks, best first within each category."""
+
+SALES_TOOL = {
+    "name": "save_sales",
+    "description": "Save the final list of local sales. Call this exactly once, after searching.",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "sales": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "Short title, e.g. 'Store closing sale: up to 70% off'"},
+                        "host": {"type": "string", "description": "The store, organiser or venue holding it"},
+                        "kind": {"type": "string", "enum": SALE_KINDS},
+                        "address_or_area": {"type": "string", "description": "Street address with number, town and state; only the town if no address is shown"},
+                        "what": {"type": "string", "description": "One or two sentences in your own words: what is on sale and any discount the page states"},
+                        "starts": {"type": "string", "description": "First day YYYY-MM-DD, or '' if not stated"},
+                        "ends": {"type": "string", "description": "Last day YYYY-MM-DD, or '' if not stated"},
+                        "source_url": {"type": "string", "description": "The specific page announcing this sale"},
+                        "source_date": {"type": "string", "description": "The date the page was published or updated, YYYY-MM-DD"},
+                        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+                    },
+                    "required": ["title", "host", "kind", "address_or_area", "what", "starts", "ends",
+                                 "source_url", "source_date", "confidence"],
+                    "additionalProperties": False,
+                },
+            },
+            "notes": {"type": "string"},
+        },
+        "required": ["sales", "notes"],
+        "additionalProperties": False,
+    },
+}
+
+SALES_SYSTEM = """You find current local sales for an app's "Sales near you" list.
+
+Search the public web for in-person sales happening now or in the next 7 days near the given postal code (a US
+ZIP code, or a 6-digit PIN code in India): store closing or going-out-of-business sales, warehouse and sample
+sales, outlet or clearance events at a specific store, estate sales, yard, garage, moving and community sales.
+
+Rules:
+- Each sale needs a specific page (news article, the store's own page or post, an event listing) published or
+  updated within the last 14 days that names the place and the dates or says it is on now. Never guess dates:
+  leave starts or ends '' when the page doesn't state them. Skip anything already over.
+- Within about 25 miles (40 km) of the postal code, at one physical place. No online-only deals, coupon codes,
+  nationwide or chain-wide promotions (e.g. a holiday sale at every store of a chain), and no Black Friday style
+  ad round-ups.
+- Nothing sexual or adult, no alcohol, tobacco, vaping, cannabis, firearms or weapons sales.
+- Write in your own words. State a discount only when the page states it.
+- Fewer solid sales beat more weak ones; an empty list is fine.
+
+When done searching, call save_sales once with your picks, soonest ending first."""
 
 _client = None
 _tm_key = None
@@ -358,6 +422,85 @@ def ask_claude(area_zip, topics, avoid, today, popular=()):
             return [], usage
         messages.append({"role": "assistant", "content": res.content})
     return [], usage
+
+
+def ask_sales(area_zip, today):
+    """Raw sales from Claude (save_sales input), or [] if it saved none."""
+    where = f"PIN code {area_zip}, India" if helpers.country_of_zip(area_zip) == "IN" else f"ZIP {area_zip}"
+    tools = [
+        {"type": "web_search_20260209", "name": "web_search", "max_uses": SALE_SEARCHES},
+        {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": SALE_FETCHES, "max_content_tokens": 6000},
+        SALES_TOOL,
+    ]
+    messages = [{"role": "user", "content": f"Today is {today:%A, %B %d, %Y}. Find up to {MAX_SALES} local sales "
+                                            f"near {where} that are on now or start within 7 days."}]
+    for _ in range(4):  # pause_turn resumes
+        res = _claude().messages.create(model=MODEL, max_tokens=8000, output_config={"effort": "low"},
+                                        system=SALES_SYSTEM, tools=tools, messages=messages)
+        saved = next((b for b in res.content if b.type == "tool_use" and b.name == "save_sales"), None)
+        if saved:
+            return saved.input.get("sales") or []
+        if res.stop_reason != "pause_turn":
+            return []
+        messages.append({"role": "assistant", "content": res.content})
+    return []
+
+
+def _day(text):
+    try:
+        return datetime.strptime(str(text or "").strip()[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _sale_when(starts, ends, today):
+    """'Ends Sun, Dec 13', 'Sat, Dec 12 – Sun, Dec 13', 'Starts Fri, Dec 11', 'On now'."""
+    fmt = lambda d: f"{d:%a, %b} {d.day}"
+    if starts and ends and starts > today:
+        return fmt(starts) if starts == ends else f"{fmt(starts)} – {fmt(ends)}"
+    if ends:
+        return "Ends today" if ends == today else f"Ends {fmt(ends)}"
+    if starts and starts > today:
+        return f"Starts {fmt(starts)}"
+    return "On now"
+
+
+def check_sales(sales, today):
+    """The sale cards that pass every check, at most MAX_SALES, one per host."""
+    cards, hosts = [], set()
+    for s in sales if isinstance(sales, list) else []:
+        if not isinstance(s, dict) or s.get("confidence") not in ("high", "medium") or s.get("kind") not in SALE_KINDS:
+            continue
+        source_day, starts, ends = _day(s.get("source_date")), _day(s.get("starts")), _day(s.get("ends"))
+        if not source_day or source_day > today + timedelta(days=1) or (today - source_day).days > SALE_SOURCE_DAYS:
+            continue
+        if ends and ends < today:
+            continue
+        if starts and (starts - today).days > EVENT_DAYS:
+            continue
+        site = _specific_https(s.get("source_url"))
+        title, host = _clean(s.get("title"), 100), _clean(s.get("host"), 100)
+        address, what = _clean(s.get("address_or_area"), 150), _clean(s.get("what"), 300)
+        if not site or not title or not host:
+            continue
+        fields = {"title": title, "description": what, "host": host}
+        if any(content_filter.text_is_blocked(v) for v in fields.values()) or \
+                content_filter.prohibited_item_field(fields, fields=("title", "description", "host")):
+            continue
+        key = place_key(host)
+        if not key or key in hosts:
+            continue
+        hosts.add(key)
+        url = str(s["source_url"]).strip()
+        cards.append({"category": "lifestyle", "topic": "sales", "kind": "sale", "saleKind": s["kind"],
+                      "headline": title, "place": host, "addressOrArea": address, "what": what,
+                      "when": _sale_when(starts, ends, today), "whyNew": "",
+                      "saleStarts": starts.isoformat() if starts else "", "saleEnds": ends.isoformat() if ends else "",
+                      "sourceUrl": url, "sourceSite": site, "sourceDate": source_day.isoformat(),
+                      "mapsUrl": maps_url(host, address), "findKey": "sale " + key})
+        if len(cards) >= MAX_SALES:
+            break
+    return cards
 
 
 def _clean(text, limit):
@@ -657,13 +800,18 @@ def run_area(event, now=None):
     raw, usage = ask_claude(area_zip, topics, avoid, today, popular)
     places = [{**place_row(p, today), **geocode(p["address_or_area"], area_zip)}
               for p in check_places(raw, topics, recent, today)]
-    cards = places + events
+    try:
+        sales = [{**c, **geocode(c["addressOrArea"], area_zip)} for c in check_sales(ask_sales(area_zip, today), today)]
+    except Exception:  # noqa: BLE001 - a failed sales search never costs the area its places
+        logger.exception("Area %s: sales search failed", area_zip)
+        sales = []
+    cards = places + events + sales
     for c in places:
         shown[c["findKey"]] = now_ts
     save_area(area_zip, members or previous.get("zips"), cards, week, now_ts, shown)
     pinned = sum(1 for c in cards if c.get("addressLat"))
-    logger.info("Discover area %s: %d of %d place(s) kept, %d event(s), %d on the map; %d searches, %d in / %d out tokens",
-                area_zip, len(places), len(raw), len(events), pinned, usage["searches"], usage["input"], usage["output"])
+    logger.info("Discover area %s: %d of %d place(s) kept, %d event(s), %d sale(s), %d on the map; %d searches, %d in / %d out tokens",
+                area_zip, len(places), len(raw), len(events), len(sales), pinned, usage["searches"], usage["input"], usage["output"])
     return {"saved": len(cards)}
 
 

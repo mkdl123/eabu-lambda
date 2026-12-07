@@ -21,7 +21,8 @@ Cards are top-rated places (category eat, lifestyle, live = Household or move = 
 Ticketmaster events (lifestyle, kind event; hidden once their day has passed, US Eastern). What an
 app build gets depends on ?v: none (app 1.7) only eat places and the older news finds; v=2 also
 Lifestyle places and events; v=3 (2.4+) also Household and Transport places, which older builds
-would show as Lifestyle with a gym photo.
+would show as Lifestyle with a gym photo; v=4 (2.7.2+) also sales (topic sales, kind sale; hidden once
+saleEnds has passed, US Eastern), for the Sales chip on Search.
 
 Response: {"areaZip", "weekOf", "pending", "placeName" (e.g. "Dispur, Assam"), "Items": [{ID, areaZip, category, topic, kind, headline,
            place, addressOrArea, what, when, whyNew, sourceUrl, sourceSite, sourceDate, placeType,
@@ -107,6 +108,8 @@ def for_client(items, version, now):
     out = []
     for f in items:
         if f.get("kind") == "event" and str(f.get("eventDate") or "") < today:
+            continue
+        if f.get("kind") == "sale" and (version < 4 or (f.get("saleEnds") and str(f["saleEnds"]) < today)):
             continue
         if version < 2 and (f.get("category") not in (None, "eat") or f.get("kind") == "event"):
             continue

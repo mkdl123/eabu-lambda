@@ -148,6 +148,11 @@ TERMS = [
       "carpool", "car pool", "drop off", "pickup", "pick up", "auto rickshaw", "rickshaw"]),
     ("delivery", SPECIFIC, ("transport",), ("move",), "delivery and errands",
      ["delivery", "deliver", "courier", "errand", "errands", "grocery delivery"]),
+    # Sales (2026-12-06): the Discovered sales cards (weekly) and posts that say so, in any category.
+    ("sales", TOPIC, ("sales",), ("eat", "live", "move", "lifestyle", "other"), "sales",
+     ["sale", "clearance", "clearance sale", "closing sale", "store closing", "closing down", "going out of business",
+      "liquidation", "garage sale", "yard sale", "estate sale", "moving sale", "warehouse sale", "sample sale",
+      "discount", "bargain", "markdown"]),
     ("events", TOPIC, ("events",), (), "events",
      ["event", "concert", "live music", "music", "theatre", "theater", "comedy", "things to do",
       "something to do", "gig"]),
