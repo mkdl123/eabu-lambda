@@ -80,7 +80,12 @@ favourites = dynamodb.Table(os.environ.get("FAVOURITES_TABLE_NAME", "eabu-favour
 
 # "blocked" = users the caller has blocked (App Store guideline 1.2). Their posts are left out
 # of the caller's feeds; the app also hides them from every other list.
-KINDS = ("seller", "buyer", "blocked", "place")
+KINDS = ("seller", "buyer", "blocked", "place", "topics")
+# Top rated picks (2.7.2): the Discovered topics a signed-in user wants on Buy and Explore's Top rated, in
+# their order. One row (favKey "topics#mine", no favUserId, so account deletion's scan of favUserId never
+# matches it). No row = the default (all of them).
+TOP_RATED_TOPICS = ("eat", "fitness", "yoga", "beauty", "pets", "dogparks", "household", "transport")
+TOPICS_KEY = "topics#mine"
 FEED_KINDS = ("seller", "buyer")
 MAX_FAVOURITES = 50
 MAX_BLOCKED = 500
@@ -181,6 +186,10 @@ def list_favourites(event, user_id, kind):
     denied = _check(event, user_id, kind)
     if denied:
         return denied
+    if kind == "topics":
+        row = favourites.get_item(Key={"userId": user_id, "favKey": TOPICS_KEY}).get("Item") or {}
+        picks = [t for t in row.get("topics") or [] if t in TOP_RATED_TOPICS]
+        return _json(200, {"topics": picks or None, "all": list(TOP_RATED_TOPICS)})
     rows = _list(user_id, kind)
     if kind == "place":  # newest first, with what was saved
         rows.sort(key=lambda i: i.get("createdAt") or "", reverse=True)
@@ -199,6 +208,8 @@ def add_favourite(event):
     user_id, kind, fav = body.get("userId"), body.get("kind"), body.get("favUserId")
     if kind == "place":
         return add_place(event, user_id, body.get("place"))
+    if kind == "topics":
+        return save_topics(event, user_id, body.get("topics"))
     denied = _check(event, user_id, kind, fav)
     if denied:
         return denied
@@ -276,10 +287,32 @@ def add_place(event, user_id, raw):
     return _json(200, {"message": "Place saved", "placeId": place_id, "favUserId": place_id})
 
 
+def save_topics(event, user_id, raw):
+    """POST /favourites {"userId", "kind": "topics", "topics": [...]}: replaces the user's Top rated picks
+    (known topics only, in the given order, at least one). DELETE /favourites/{userId}/topics/mine resets."""
+    denied = _check(event, user_id, "topics")
+    if denied:
+        return denied
+    if not isinstance(raw, list):
+        return helpers._response(400, {"msg": "topics must be a list"})
+    picks = []
+    for t in raw:
+        if isinstance(t, str) and t in TOP_RATED_TOPICS and t not in picks:
+            picks.append(t)
+    if not picks:
+        return helpers._response(400, {"msg": "Pick at least one topic"})
+    favourites.put_item(Item={"userId": user_id, "favKey": TOPICS_KEY, "kind": "topics", "topics": picks,
+                              "updatedAt": datetime.now(timezone.utc).isoformat()})
+    return _json(200, {"message": "Saved", "topics": picks})
+
+
 def remove_favourite(event, user_id, kind, fav):
     denied = _check(event, user_id, kind, fav)
     if denied:
         return denied
+    if kind == "topics":
+        favourites.delete_item(Key={"userId": user_id, "favKey": TOPICS_KEY})
+        return _json(200, {"message": "Reset", "topics": None})
     favourites.delete_item(Key={"userId": user_id, "favKey": f"{kind}#{fav}"})
     return _json(200, {"message": "Favourite removed", "favUserId": fav})
 

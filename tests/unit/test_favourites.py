@@ -342,3 +342,23 @@ def test_my_lifestyle_places_are_private_validated_and_capped():
     for i in range(49):
         assert add_place(fn, "buyer", {**SEARCH_PLACE, "name": f"Place {i}"})["statusCode"] == 200
     assert add_place(fn, "buyer", {**SEARCH_PLACE, "name": "One more"})["statusCode"] == 400
+
+
+@mock_aws
+def test_top_rated_topics_save_read_reset():
+    _, fn = setup()
+    first = body(get(fn, "buyer", "topics"))
+    assert first["topics"] is None and "eat" in first["all"], "no row = the default (all topics)"
+    saved = fn.lambda_handler(as_user(post({"userId": "buyer", "kind": "topics",
+                                            "topics": ["yoga", "eat", "yoga", "nonsense", 5]}), "buyer"), None)
+    assert saved["statusCode"] == 200 and body(saved)["topics"] == ["yoga", "eat"], "known, unique, in order"
+    assert body(get(fn, "buyer", "topics"))["topics"] == ["yoga", "eat"]
+    assert body(get(fn, "buyer", "seller"))["Items"] == [] and body(get(fn, "buyer", "place"))["Items"] == []
+    for bad in ([], ["nonsense"], "eat", None):
+        r = fn.lambda_handler(as_user(post({"userId": "buyer", "kind": "topics", "topics": bad}), "buyer"), None)
+        assert r["statusCode"] == 400, bad
+    other = fn.lambda_handler(as_user(post({"userId": "buyer", "kind": "topics", "topics": ["eat"]}), "mallory"), None)
+    assert other["statusCode"] == 403
+    assert get(fn, "buyer", "topics", caller="mallory")["statusCode"] == 403
+    assert remove(fn, "buyer", "topics", "mine")["statusCode"] == 200
+    assert body(get(fn, "buyer", "topics"))["topics"] is None
