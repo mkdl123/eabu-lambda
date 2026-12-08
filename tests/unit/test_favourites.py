@@ -380,3 +380,21 @@ def test_top_rated_copied_chips():
     assert save(["chip:food|%d" % i for i in range(40)]).get("statusCode") == 200
     assert len(body(get(fn, "buyer", "topics"))["items"]) == 30
     assert save(["chip:nope|A"])["statusCode"] == 400
+
+
+@mock_aws
+def test_top_rated_stars():
+    _, fn = setup()
+    save = lambda **b: fn.lambda_handler(as_user(post({"userId": "buyer", "kind": "topics", **b}), "buyer"), None)
+    assert body(get(fn, "buyer", "topics"))["minStars"] == 4, "default 4.0 and up"
+    r = save(items=["eat", "yoga"], minStars=3)
+    assert r["statusCode"] == 200 and body(r)["minStars"] == 3
+    assert body(get(fn, "buyer", "topics"))["minStars"] == 3
+    r = save(topics=["eat"])  # an older build saves without stars: the choice stays
+    assert body(r)["minStars"] == 3 and body(get(fn, "buyer", "topics"))["minStars"] == 3
+    assert body(save(items=["eat"], minStars="4"))["minStars"] == 4
+    for bad in (5, 2, "x", True, [3], 3.5):
+        assert save(items=["eat"], minStars=bad)["statusCode"] == 400, bad
+    assert body(get(fn, "buyer", "topics"))["minStars"] == 4, "a refused save changes nothing"
+    assert remove(fn, "buyer", "topics", "mine")["statusCode"] == 200
+    assert body(get(fn, "buyer", "topics"))["minStars"] == 4

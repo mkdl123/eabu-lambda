@@ -30,7 +30,9 @@ Either feed with ?map=1 returns only posts whose poster added an address with a 
 screen's Map view shows them all at once.
 
 GET    /guest/demand?zip=   PUBLIC: number of buyer requests within 25 miles in the last 7 days,
-                             total and per category (counts only), for the guest Home card.
+                             total and per category (counts only), for the guest Home card, and
+                             of new seller listings (listings, listingsByCategory; Explore's
+                             "Happening near you" line, build 120+).
 GET    /guest/zip?lat=&lng=   PUBLIC: the ZIP or India PIN code at a position (Use my location before
                                sign-up), from the bundled Census centroids; nothing stored.
 GET    /guest/feed?zip=12345[&kind=seller|buyer]   PUBLIC (no sign-in): what a guest sees before
@@ -91,6 +93,18 @@ TOPICS_KEY = "topics#mine"
 CHIP_GROUPS = ("food", "home", "move", "lifestyle")
 MAX_TOP_ITEMS = 30
 MAX_CHIP_LABEL = 40
+# Top rated stars (2.7.2, build 120+): 4 = 4.0 and up (the default), 3 = 3.0 and up (Discovered keeps places
+# from 3.0). Kept on the same row; a save without it (older builds) keeps the saved value.
+TOP_STARS = (3, 4)
+DEFAULT_TOP_STARS = 4
+
+
+def _stars(row):
+    try:
+        value = int(row.get("minStars"))
+    except (TypeError, ValueError):
+        return DEFAULT_TOP_STARS
+    return value if value in TOP_STARS else DEFAULT_TOP_STARS
 
 
 def _top_item(value):
@@ -213,7 +227,8 @@ def list_favourites(event, user_id, kind):
         items = [i for i in (row.get("items") or row.get("topics") or []) if _top_item(i)]
         picks = [t for t in items if t in TOP_RATED_TOPICS]
         # topics: for builds 113-114, which know only topics (none kept = they show all).
-        return _json(200, {"topics": picks or None, "items": items or None, "all": list(TOP_RATED_TOPICS)})
+        return _json(200, {"topics": picks or None, "items": items or None, "all": list(TOP_RATED_TOPICS),
+                           "minStars": _stars(row)})
     rows = _list(user_id, kind)
     if kind == "place":  # newest first, with what was saved
         rows.sort(key=lambda i: i.get("createdAt") or "", reverse=True)
@@ -233,7 +248,8 @@ def add_favourite(event):
     if kind == "place":
         return add_place(event, user_id, body.get("place"))
     if kind == "topics":
-        return save_topics(event, user_id, body.get("items") if "items" in body else body.get("topics"))
+        return save_topics(event, user_id, body.get("items") if "items" in body else body.get("topics"),
+                           body.get("minStars"))
     denied = _check(event, user_id, kind, fav)
     if denied:
         return denied
@@ -311,15 +327,23 @@ def add_place(event, user_id, raw):
     return _json(200, {"message": "Place saved", "placeId": place_id, "favUserId": place_id})
 
 
-def save_topics(event, user_id, raw):
-    """POST /favourites {"userId", "kind": "topics", "items": [...]}: replaces the user's Top rated picks, topics
-    and copied chips in the given order (at least one, up to MAX_TOP_ITEMS); builds 113-114 send "topics"
-    (topics only). DELETE /favourites/{userId}/topics/mine resets."""
+def save_topics(event, user_id, raw, min_stars=None):
+    """POST /favourites {"userId", "kind": "topics", "items": [...], "minStars": 3|4}: replaces the user's Top
+    rated picks, topics and copied chips in the given order (at least one, up to MAX_TOP_ITEMS), and the
+    stars (kept as saved when not sent); builds 113-114 send "topics" (topics only).
+    DELETE /favourites/{userId}/topics/mine resets."""
     denied = _check(event, user_id, "topics")
     if denied:
         return denied
     if not isinstance(raw, list):
         return helpers._response(400, {"msg": "topics must be a list"})
+    if min_stars is None:
+        stars = _stars(next(iter(_list(user_id, "topics")), {}))
+    elif isinstance(min_stars, bool) or not isinstance(min_stars, (int, float, str)) \
+            or str(min_stars).strip() not in ("3", "4", "3.0", "4.0"):
+        return helpers._response(400, {"msg": "minStars must be 3 or 4"})
+    else:
+        stars = int(float(min_stars))
     items = []
     for value in raw[:MAX_TOP_ITEMS * 2]:
         item = _top_item(value)
@@ -330,8 +354,9 @@ def save_topics(event, user_id, raw):
         return helpers._response(400, {"msg": "Pick at least one"})
     topics = [i for i in items if i in TOP_RATED_TOPICS]
     favourites.put_item(Item={"userId": user_id, "favKey": TOPICS_KEY, "kind": "topics", "items": items,
-                              "topics": topics, "updatedAt": datetime.now(timezone.utc).isoformat()})
-    return _json(200, {"message": "Saved", "topics": topics or None, "items": items})
+                              "topics": topics, "minStars": stars,
+                              "updatedAt": datetime.now(timezone.utc).isoformat()})
+    return _json(200, {"message": "Saved", "topics": topics or None, "items": items, "minStars": stars})
 
 
 def remove_favourite(event, user_id, kind, fav):
@@ -340,7 +365,7 @@ def remove_favourite(event, user_id, kind, fav):
         return denied
     if kind == "topics":
         favourites.delete_item(Key={"userId": user_id, "favKey": TOPICS_KEY})
-        return _json(200, {"message": "Reset", "topics": None})
+        return _json(200, {"message": "Reset", "topics": None, "minStars": DEFAULT_TOP_STARS})
     favourites.delete_item(Key={"userId": user_id, "favKey": f"{kind}#{fav}"})
     return _json(200, {"message": "Favourite removed", "favUserId": fav})
 
@@ -582,18 +607,24 @@ DEMAND_DAYS = 7
 def guest_demand(event):
     """GET /guest/demand?zip= (public): how many buyer requests were posted within helpers.nearby_miles(zip)
     in the last DEMAND_DAYS days, in total and per category, for the "Earn money" card guests
-    see on Home. Counts only; nothing about the posts or who made them."""
+    see on Home, and how many seller listings (all five categories, "other" included) were posted
+    in the same days and miles, for Explore's "Happening near you" line. Counts only; nothing about
+    the posts or who made them. App Store screenshot rows (demo) aren't counted."""
     query = event.get("queryStringParameters") or {}
     zip_code = str(query.get("zip") or "").strip()[:10]
     if not helpers._norm_zip(zip_code):
         return helpers._response(400, {"msg": "A ZIP or PIN code is required"})
     cutoff = (datetime.now(timezone.utc) - timedelta(days=DEMAND_DAYS)).isoformat()
-    by_category = {}
-    for category in CATEGORIES:
-        found = [{"zipcode": i.get("zipcode")} for i in _recent_posts(_table_for("buyer", category), cutoff)]
-        by_category[category] = len(helpers.within_miles(zip_code, found))
+    def nearby_count(kind, category):
+        found = [{"zipcode": i.get("zipcode")} for i in _recent_posts(_table_for(kind, category), cutoff)
+                 if not i.get("demo")]
+        return len(helpers.within_miles(zip_code, found))
+
+    by_category = {category: nearby_count("buyer", category) for category in CATEGORIES}
+    listings = {category: nearby_count("seller", category) for category in CATEGORIES + SELLER_ONLY_CATEGORIES}
     return _json(200, {"zip": zip_code, "days": DEMAND_DAYS, "requests": sum(by_category.values()),
-                       "byCategory": by_category, "radiusMiles": _radius(zip_code),
+                       "byCategory": by_category, "listings": sum(listings.values()),
+                       "listingsByCategory": listings, "radiusMiles": _radius(zip_code),
                        "placeName": helpers.place_name(zip_code)})
 
 
