@@ -193,3 +193,45 @@ def test_no_match_tells_claude_to_answer_without_saying_so():
     assert fn.NO_MATCH_NOTE in fn._client.calls[0]["messages"][0]["content"]
     ask(fn, question="Who can mow my lawn?")
     assert fn.NO_MATCH_NOTE not in fn._client.calls[1]["messages"][0]["content"]
+
+
+@mock_aws
+def test_matching_posts_always_show_even_if_claude_leaves_them_out():
+    tables, fn = setup({"answer": "Try Taj Palace.", "post_ids": [], "place_ids": []})
+    seller_post(tables, "eat", 1, "Homemade chicken biryani")
+    seller_post(tables, "eat", 2, "Vegan cupcakes")
+    status, body = ask(fn)
+    assert status == 200 and [p["title"] for p in body["posts"]] == ["Homemade chicken biryani"]
+    assert "matching this question: p1." in fn._client.calls[0]["messages"][0]["content"]
+
+
+@mock_aws
+def test_matching_posts_show_when_claude_fails_or_refuses():
+    tables, fn = setup(fail=True)
+    seller_post(tables, "eat", 1, "Homemade chicken biryani")
+    status, body = ask(fn)
+    assert status == 200 and body["answer"] == fn.POSTS_ANSWER
+    assert [p["title"] for p in body["posts"]] == ["Homemade chicken biryani"]
+    fn._client = FakeClaude(stop_reason="refusal")
+    assert ask(fn)[1]["answer"] == fn.POSTS_ANSWER
+
+
+@mock_aws
+def test_long_questions_are_matched_on_all_their_words():
+    tables, fn = setup({"answer": "See p1.", "post_ids": [], "place_ids": []})
+    seller_post(tables, "eat", 1, "Homemade chicken biryani")
+    q = "Hi, we are hosting a family dinner this Saturday for about twenty people and want some biryani"
+    status, body = ask(fn, question=q)
+    assert [p["title"] for p in body["posts"]] == ["Homemade chicken biryani"]
+
+
+@mock_aws
+def test_ordinary_words_in_a_question_dont_match_unrelated_posts():
+    tables, fn = setup({"answer": "Deep house cleaning (p1) is close by.", "post_ids": [], "place_ids": []})
+    seller_post(tables, "live", 1, "Deep house cleaning")
+    seller_post(tables, "move", 2, "Airport rides PHL", description="Clean sedan, flat rate before 6 am")
+    status, body = ask(fn, question="Who can clean my house before guests arrive?")
+    assert [p["title"] for p in body["posts"]] == ["Deep house cleaning"]
+    assert body["answer"] == "Deep house cleaning is close by."           # the (p1) id is taken out
+    status, body = ask(fn, question="I need a ride to the airport on Friday")
+    assert [p["title"] for p in body["posts"]] == ["Airport rides PHL"]
