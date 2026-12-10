@@ -1389,6 +1389,56 @@ Resources:
               Resource:
                 - !Sub 'arn:${AWS::Partition}:geo:${Region}:${AWS::AccountId}:place-index/placeIndex43161903-dev'
 
+  EabuAskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      # Ask eabu (POST /ask): a signed-in user's question about local finds or the app, answered by
+      # Claude Haiku 5.5 from nearby posts and this week's Discovered cards (~$0.0007 a question).
+      CodeUri: eabu-dish/eabu-ask
+      Handler: app.lambda_handler
+      Timeout: 30   # one Claude call, usually 3-8 seconds
+      MemorySize: 1024   # more CPU: loading the anthropic library takes too long at 256 MB
+      Environment:
+        Variables:
+          DISCOVERED_TABLE_NAME: !Ref DiscoveredTableName
+          ASK_PER_DAY: "20"          # questions per user a UTC day
+          ASK_DAILY_TOTAL: "3000"    # everyone together a UTC day (~$2 at most)
+          GUEST_ASK_PER_IP: "3"      # guests: the app allows 1; a few per IP because carriers share addresses
+          GUEST_ASK_DAILY_TOTAL: "500"
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow   # per-user and total daily question counters
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${RateLimitTableName}'
+            - Effect: Allow   # users the caller blocked (their posts are left out)
+              Action:
+                - dynamodb:Query
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${FavouritesTableName}'
+            - Effect: Allow   # sellers' recent posts near the user; this week's Discovered cards
+              Action:
+                - dynamodb:Scan
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${EatProviderTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${LiveProviderTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${MoveProviderTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${LifestyleProviderTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${OtherProviderTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${DiscoveredTableName}'
+            - Effect: Allow   # picture links for the posts in the answer
+              Action:
+                - s3:GetObject
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:s3:::${IdentityBucketName}/listings/*'
+            - Effect: Allow   # the Claude API key (SecureString, AWS-managed key)
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:ssm:${Region}:${AWS::AccountId}:parameter/eabu/anthropic-api-key'
+
   EabuAdvertisement:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
     Properties:

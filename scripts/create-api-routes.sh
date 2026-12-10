@@ -67,6 +67,8 @@ ROUTES=(
   "POST /share-link EabuPublicPostFunction"
   "GET /public-post/{token} EabuPublicPostFunction"
   "GET /discovered EabuDiscoveredFunction"
+  "POST /ask EabuAskFunction"
+  "POST /guest/ask EabuAskFunction"
   "GET /guest/feed EabuFavouritesFunction"
   "GET /guest/discovered EabuDiscoveredFunction"
   "GET /guest/ads EabuAdvertisement"
@@ -91,6 +93,7 @@ PUBLIC_ROUTES=(
   "GET /guest/ads"
   "GET /guest/zip"               # Use my location before sign-up: position -> nearest ZIP
   "GET /guest/demand"            # guest Home card: count of buyer requests nearby (counts only)
+  "POST /guest/ask"              # Ask eabu: a guest's one free question (limited per IP and per day)
   "POST /guest/sign-in-name"     # 2.1 sign in with email: email + password -> User Id
   "POST /guest/forgot-password"
   "POST /guest/reset-password"
