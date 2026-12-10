@@ -183,3 +183,13 @@ def test_guest_questions_are_limited_per_ip_and_in_total(monkeypatch):
     monkeypatch.setattr(fn, "GUEST_ASK_DAILY_TOTAL", 1)
     assert guest_ask(fn, ip="198.51.100.9")[1]["code"] == "ASK_BUSY"
     assert ask(fn)[0] == 200                                           # signed-in users aren't affected
+
+
+@mock_aws
+def test_no_match_tells_claude_to_answer_without_saying_so():
+    tables, fn = setup()
+    seller_post(tables, "live", 1, "Lawn mowing")
+    ask(fn, question="Any good Indian food near me?")
+    assert fn.NO_MATCH_NOTE in fn._client.calls[0]["messages"][0]["content"]
+    ask(fn, question="Who can mow my lawn?")
+    assert fn.NO_MATCH_NOTE not in fn._client.calls[1]["messages"][0]["content"]
