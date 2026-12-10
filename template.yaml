@@ -1675,11 +1675,12 @@ Resources:
     Properties:
       CodeUri: eabu-dish/eabu-discover
       Handler: app.lambda_handler
-      Timeout: 600   # one area: about 2-5 minutes of searching (8 food + 4 x 3 Lifestyle places)
+      Timeout: 900   # one area: about 6-9 minutes (places, then sales), plus waits for Anthropic's rate limit
       Environment:
         Variables:
           DISCOVERED_TABLE_NAME: !Ref DiscoveredTableName
           DISCOVER_MAX_AREAS: !Ref DiscoverMaxAreas
+          DISCOVER_QUEUE_URL: !Ref DiscoverQueue
       EventInvokeConfig:
         MaximumRetryAttempts: 1   # a failed area tries once more, then waits for next week
       Events:
@@ -1688,6 +1689,15 @@ Resources:
           Properties:
             ScheduleExpression: cron(0 10 ? * MON *)   # 10:00 UTC Monday = 5 or 6 am US Eastern
             Description: Discovered near you (weekly top-rated places and events)
+        Areas:
+          # The Monday run queues one message per area; at most 3 run at a time, so they stay under Anthropic's
+          # per-minute token limit and leave most of the account's 10 concurrent Lambdas to the app.
+          Type: SQS
+          Properties:
+            Queue: !GetAtt DiscoverQueue.Arn
+            BatchSize: 1
+            ScalingConfig:
+              MaximumConcurrency: 3
       Policies:
         - Version: '2012-10-17'
           Statement:
@@ -1726,6 +1736,11 @@ Resources:
               Resource:
                 - !Sub 'arn:${AWS::Partition}:ssm:${Region}:${AWS::AccountId}:parameter/eabu/anthropic-api-key'
                 - !Sub 'arn:${AWS::Partition}:ssm:${Region}:${AWS::AccountId}:parameter/eabu/ticketmaster-api-key'
+            - Effect: Allow   # the Monday run queues its areas
+              Action:
+                - sqs:SendMessage
+              Resource:
+                - !GetAtt DiscoverQueue.Arn
             - Effect: Allow   # starts itself once per area
               Action:
                 - lambda:InvokeFunction
@@ -1733,6 +1748,20 @@ Resources:
                 - !Sub 'arn:${AWS::Partition}:lambda:${Region}:${AWS::AccountId}:function:${AWS::StackName}-EabuDiscoverFunction-*'
 
   # GET /discovered?zip= : this week's finds for the caller's area.
+  DiscoverQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 5400        # 6 x the function's 15 minutes (AWS's advice for Lambda queues)
+      MessageRetentionPeriod: 86400  # a Monday's areas, kept a day at most
+      RedrivePolicy:                 # an area that fails twice goes to the dead-letter queue
+        deadLetterTargetArn: !GetAtt DiscoverDeadLetterQueue.Arn
+        maxReceiveCount: 2
+
+  DiscoverDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600  # 14 days, to look at what failed
+
   EabuDiscoveredFunction:
     Type: AWS::Serverless::Function
     Properties:

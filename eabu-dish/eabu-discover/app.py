@@ -46,6 +46,7 @@ users. Run by hand for one area:
 """
 import json
 import logging
+import time
 import os
 import re
 import urllib.error
@@ -68,6 +69,14 @@ REGION = os.environ.get("REGION_NAME", "us-east-1")
 dynamodb = boto3.resource("dynamodb", region_name=REGION)
 discovered = dynamodb.Table(os.environ.get("DISCOVERED_TABLE_NAME", "eabu-discovered"))
 ssm = boto3.client("ssm", region_name=REGION)
+sqs = boto3.client("sqs", region_name=REGION)
+# The Monday run queues one message per area here; the queue runs at most a few areas at a time (template:
+# ScalingConfig MaximumConcurrency), so the areas don't all call Claude at once (Anthropic's per-minute token
+# limit) or take all of the account's 10 concurrent Lambdas. Unset (tests, local runs): each area is invoked
+# straight away as before.
+DISCOVER_QUEUE_URL = os.environ.get("DISCOVER_QUEUE_URL", "")
+RATE_LIMIT_TRIES = 3       # a call refused for Anthropic's rate limit waits and tries again, up to this many times
+RATE_LIMIT_WAIT_MAX = 90   # seconds
 lambda_client = boto3.client("lambda", region_name=REGION)
 
 MODEL = os.environ.get("DISCOVER_MODEL", "claude-haiku-5-5")
@@ -277,6 +286,29 @@ def _claude():
     return _client
 
 
+def _create(**kwargs):
+    """messages.create, waiting out Anthropic's per-minute rate limit (retry-after, else 60 s) and trying again."""
+    import anthropic
+    for attempt in range(RATE_LIMIT_TRIES):
+        try:
+            return _claude().messages.create(**kwargs)
+        except anthropic.RateLimitError as e:
+            if attempt == RATE_LIMIT_TRIES - 1:
+                raise
+            try:
+                wait = float(e.response.headers.get("retry-after") or 60)
+            except (AttributeError, TypeError, ValueError):
+                wait = 60
+            wait = min(max(wait, 5), RATE_LIMIT_WAIT_MAX)
+            logger.warning("Anthropic rate limit; waiting %d s before trying again", wait)
+            time.sleep(wait)
+        except anthropic.BadRequestError as e:
+            if "credit balance" in str(e).lower():
+                logger.error("ANTHROPIC CREDIT IS EMPTY: Discovered can't search. Add credit at console.anthropic.com "
+                             "(Plans & Billing).")
+            raise
+
+
 def _ticketmaster_key():
     """The Ticketmaster key from SSM, or "" while it hasn't been stored (events are skipped)."""
     global _tm_key
@@ -365,13 +397,17 @@ def dispatch(context, now=None):
     areas = group_areas(counts)
     started = 0
     for centre, members, _ in areas:
+        body = json.dumps({"areaZip": centre, "zips": members})
         try:
-            lambda_client.invoke(FunctionName=context.invoked_function_arn, InvocationType="Event",
-                                 Payload=json.dumps({"areaZip": centre, "zips": members}).encode())
+            if DISCOVER_QUEUE_URL:
+                sqs.send_message(QueueUrl=DISCOVER_QUEUE_URL, MessageBody=body)
+            else:
+                lambda_client.invoke(FunctionName=context.invoked_function_arn, InvocationType="Event",
+                                     Payload=body.encode())
             started += 1
         except (BotoCoreError, ClientError):
             logger.exception("Could not start area %s", centre)
-    logger.info("Discover: %d area(s) started", started)
+    logger.info("Discover: %d area(s) %s", started, "queued" if DISCOVER_QUEUE_URL else "started")
     return {"areas": started}
 
 
@@ -408,7 +444,7 @@ def ask_claude(area_zip, topics, avoid, today, popular=()):
     messages = [{"role": "user", "content": build_ask(area_zip, topics, avoid, today, popular)}]
     usage = {"input": 0, "output": 0, "searches": 0}
     for _ in range(6):  # pause_turn resumes
-        res = _claude().messages.create(model=MODEL, max_tokens=24000, output_config={"effort": "medium"},
+        res = _create(model=MODEL, max_tokens=24000, output_config={"effort": "medium"},
                                         system=SYSTEM, tools=tools, messages=messages)
         usage["input"] += res.usage.input_tokens or 0
         usage["output"] += res.usage.output_tokens or 0
@@ -435,7 +471,7 @@ def ask_sales(area_zip, today):
     messages = [{"role": "user", "content": f"Today is {today:%A, %B %d, %Y}. Find up to {MAX_SALES} local sales "
                                             f"near {where} that are on now or start within 7 days."}]
     for _ in range(4):  # pause_turn resumes
-        res = _claude().messages.create(model=MODEL, max_tokens=8000, output_config={"effort": "low"},
+        res = _create(model=MODEL, max_tokens=8000, output_config={"effort": "low"},
                                         system=SALES_SYSTEM, tools=tools, messages=messages)
         saved = next((b for b in res.content if b.type == "tool_use" and b.name == "save_sales"), None)
         if saved:
@@ -817,6 +853,8 @@ def run_area(event, now=None):
 
 def lambda_handler(event, context):
     event = event or {}
-    if event.get("areaZip"):
+    if event.get("Records"):  # areas from the queue (batch size 1); an error puts the message back for one retry
+        return [run_area(json.loads(r["body"])) for r in event["Records"]]
+    if event.get("areaZip"):  # a new area's first search, started by eabu-discovered
         return run_area(event)
     return dispatch(context)

@@ -449,3 +449,61 @@ def test_place_photo_key_must_suit_its_topic():
                                                     "Odd Salon": "", "Old Data": ""}
     assert fn.place_row(kept[0], TODAY)["photo"] == "mexican"
     assert set(fn.ALL_PHOTO_KEYS) >= {"italian", "middle_eastern", "vet", "spa", "swim"}
+
+
+@mock_aws
+def test_monday_run_queues_areas_and_queue_messages_run_them(monkeypatch):
+    make_tables()
+    make_discovered()
+    queue = boto3.client("sqs", region_name=REGION).create_queue(QueueName="discover")["QueueUrl"]
+    fn = load("eabu-discover")
+    monkeypatch.setattr(fn, "DISCOVER_QUEUE_URL", queue)
+    monkeypatch.setattr(fn, "active_zip_counts", lambda now=None: {"19060": 3, "10001": 1})
+    monkeypatch.setattr(fn.lambda_client, "invoke", lambda **kw: pytest.fail("areas go through the queue"))
+    assert fn.dispatch(SimpleNamespace(invoked_function_arn="arn:fn"), now=NOW) == {"areas": 2}
+    bodies = [json.loads(m["Body"]) for m in boto3.client("sqs", region_name=REGION).receive_message(
+        QueueUrl=queue, MaxNumberOfMessages=10)["Messages"]]
+    assert sorted(b["areaZip"] for b in bodies) == ["10001", "19060"]
+    ran = []
+    monkeypatch.setattr(fn, "run_area", lambda e, now=None: ran.append(e["areaZip"]) or {"saved": 1})
+    assert fn.lambda_handler({"Records": [{"body": json.dumps(bodies[0])}]}, None) == [{"saved": 1}]
+    assert ran == [bodies[0]["areaZip"]]
+
+
+def test_claude_calls_wait_out_the_rate_limit_and_flag_empty_credit(monkeypatch, caplog):
+    import anthropic
+    fn = load("eabu-discover")
+    waits = []
+    monkeypatch.setattr(fn.time, "sleep", waits.append)
+
+    def limited():
+        e = anthropic.RateLimitError.__new__(anthropic.RateLimitError)
+        e.response = SimpleNamespace(headers={"retry-after": "20"})
+        return e
+
+    calls = []
+
+    class Client:
+        class messages:
+            @staticmethod
+            def create(**kw):
+                calls.append(kw)
+                if len(calls) < 3:
+                    raise limited()
+                return "ok"
+    fn._client = Client()
+    assert fn._create(model="m") == "ok" and waits == [20, 20]
+
+    calls.clear()
+    Client.messages.create = staticmethod(lambda **kw: (_ for _ in ()).throw(limited()))
+    with pytest.raises(anthropic.RateLimitError):
+        fn._create(model="m")
+
+    def broke(**kw):
+        e = anthropic.BadRequestError.__new__(anthropic.BadRequestError)
+        e.args = ("Your credit balance is too low to access the Anthropic API.",)
+        raise e
+    Client.messages.create = staticmethod(broke)
+    with pytest.raises(anthropic.BadRequestError):
+        fn._create(model="m")
+    assert "ANTHROPIC CREDIT IS EMPTY" in caplog.text
