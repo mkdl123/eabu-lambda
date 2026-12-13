@@ -1403,8 +1403,8 @@ Resources:
           DISCOVERED_TABLE_NAME: !Ref DiscoveredTableName
           ASK_PER_DAY: "20"          # questions per user a UTC day
           ASK_DAILY_TOTAL: "3000"    # everyone together a UTC day (~$2 at most)
-          GUEST_ASK_PER_IP: "15"     # guests: the app allows 5 (2.7.5+; 1 before); 3 guests' worth per IP because carriers share addresses
-          GUEST_ASK_DAILY_TOTAL: "1500"   # all guests a UTC day (~$1 at most)
+          GUEST_ASK_PER_IP: "9"      # guests: the app allows 3 (2.7.5+; 1 before); 3 guests' worth per IP because carriers share addresses
+          GUEST_ASK_DAILY_TOTAL: "900"    # all guests a UTC day (~$0.65 at most)
       Policies:
         - Version: '2012-10-17'
           Statement:

@@ -8,7 +8,7 @@ about $0.0007.
 
 Body: {"question": "...", "zip": "19060"}. Signed in (the route has the Cognito authorizer).
 
-POST /guest/ask (public, same body): a guest's free questions (5 from app 2.7.5, 1 in 2.7.4). The app asks
+POST /guest/ask (public, same body): a guest's free questions (3 from app 2.7.5, 1 in 2.7.4). The app asks
 guests to sign up or sign in after those; the server backs that up with GUEST_ASK_PER_IP a UTC day per IP
 address (a few guests' worth, since carriers share addresses; counted under a hash, the address isn't stored) and
 GUEST_ASK_DAILY_TOTAL for all guests (429 GUEST_ASK_USED / 503 ASK_BUSY). Guests get the posts as the guest
@@ -57,8 +57,8 @@ QUESTION_MIN = 3
 QUESTION_MAX = 300
 ASK_PER_DAY = helpers._int_env("ASK_PER_DAY", 20)
 ASK_DAILY_TOTAL = helpers._int_env("ASK_DAILY_TOTAL", 3000)  # everyone together, ~$2 a day at most
-GUEST_ASK_PER_IP = helpers._int_env("GUEST_ASK_PER_IP", 15)
-GUEST_ASK_DAILY_TOTAL = helpers._int_env("GUEST_ASK_DAILY_TOTAL", 1500)
+GUEST_ASK_PER_IP = helpers._int_env("GUEST_ASK_PER_IP", 9)
+GUEST_ASK_DAILY_TOTAL = helpers._int_env("GUEST_ASK_DAILY_TOTAL", 900)
 MAX_POSTS = 15       # posts sent to Claude
 MAX_FINDS = 15       # Discovered cards sent to Claude
 MAX_SHOWN = 4        # of each, returned with the answer
@@ -467,7 +467,7 @@ def _decimal(obj):
 def lambda_handler(event, context):
     if (event.get("httpMethod") or "POST").upper() != "POST":
         return helpers._response(405, {"msg": "Method not allowed"})
-    guest = helpers.is_guest_route(event)  # POST /guest/ask: free questions before signing up (5 in app 2.7.5)
+    guest = helpers.is_guest_route(event)  # POST /guest/ask: free questions before signing up (3 in app 2.7.5)
     user_id = None
     if not guest:
         denied = helpers.require_authenticated(event)
