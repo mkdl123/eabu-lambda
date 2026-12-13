@@ -35,6 +35,8 @@ GET    /guest/demand?zip=   PUBLIC: number of buyer requests within 25 miles in 
                              "Happening near you" line, build 120+).
 GET    /guest/zip?lat=&lng=   PUBLIC: the ZIP or India PIN code at a position (Use my location before
                                sign-up), from the bundled Census centroids; nothing stored.
+GET    /guest/nearby-places?zip=   PUBLIC: towns within the nearby radius, nearest first, each with a ZIP
+                                   to switch to (app "Nearby towns" sheet, 2.7.5); bundled data only.
 GET    /guest/feed?zip=12345[&kind=seller|buyer]   PUBLIC (no sign-in): what a guest sees before
                                                    creating an account. Everyone's current posts of that
                                                    kind (default seller) within 25 miles, paged and ?map=1
@@ -638,6 +640,18 @@ def guest_zip(event):
     return _json(200, {"zip": zip_code})
 
 
+def guest_nearby_places(event):
+    """GET /guest/nearby-places?zip= (public, used signed in too): the towns within the nearby radius
+    (25 miles US, 50 km India), nearest first, each with one ZIP/PIN to switch to; tapping one in the
+    app's "Nearby towns" sheet (opened from the area line) changes the app's ZIP. Bundled data only."""
+    query = event.get("queryStringParameters") or {}
+    zip_code = helpers._norm_zip(str(query.get("zip") or "").strip()[:10])
+    if not zip_code:
+        return helpers._response(400, {"msg": "A ZIP or PIN code is required"})
+    return _json(200, {"zip": zip_code, "placeName": helpers.place_name(zip_code),
+                       "radiusMiles": _radius(zip_code), "places": helpers.nearby_places(zip_code)})
+
+
 @helpers.cors
 @helpers.rate_limited
 def lambda_handler(event, context):
@@ -652,6 +666,8 @@ def lambda_handler(event, context):
                 return guest_zip(event)
             if method == "GET" and resource == "/guest/demand":
                 return guest_demand(event)
+            if method == "GET" and resource == "/guest/nearby-places":
+                return guest_nearby_places(event)
             return helpers._response(404, {"msg": "Not found"})
         if method == "POST":
             return add_favourite(event)

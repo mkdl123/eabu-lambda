@@ -1147,6 +1147,78 @@ def place_name(zip_code):
     return _PLACES.get(z)
 
 
+_PLACE_CENTRES = None   # {place name: (lat, lon)}: the mean of its ZIPs' centroids, built once per container
+_NEARBY_PLACES_CACHE = {}
+NEARBY_PLACES_MAX = 300
+
+
+def _place_centres():
+    global _PLACE_CENTRES
+    if _PLACE_CENTRES is None:
+        place_name("00000")   # loads _PLACES
+        sums = {}
+        for code, (lat, lon) in _zip_centroids().items():
+            name = _PLACES.get(code)
+            if name:
+                s = sums.setdefault(name, [0.0, 0.0, 0])
+                s[0] += lat
+                s[1] += lon
+                s[2] += 1
+        _PLACE_CENTRES = {name: (s[0] / s[2], s[1] / s[2]) for name, s in sums.items()}
+    return _PLACE_CENTRES
+
+
+def _miles_between(lat1, lon1, lat2, lon2):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 3958.8 * 2 * math.asin(min(1.0, math.sqrt(h)))
+
+
+def nearby_places(zip_code, miles=None):
+    """The towns around a ZIP/PIN for the app's "Nearby towns" list: [{name, zip, distanceMiles}], nearest
+    first, each place name once, within `miles` (default nearby_miles(zip)), leaving out the code's own
+    place. A place with several codes in range (a city) is given the in-range code nearest the middle of
+    all its codes, so tapping "Philadelphia, PA" lands in Philadelphia rather than on its edge. Distance
+    is to that code. [] for an unknown code. Built from the bundled files only; cached per container."""
+    z = _norm_zip(zip_code)
+    table = _zip_centroids()
+    if not z or z not in table:
+        return []
+    if miles is None:
+        miles = nearby_miles(z)
+    key = (z, round(float(miles), 2))
+    if key in _NEARBY_PLACES_CACHE:
+        return _NEARBY_PLACES_CACHE[key]
+    lat0, lon0 = table[z]
+    own = place_name(z)
+    centres = _place_centres()
+    country = country_of_zip(z)
+    dlat = miles / 69.0
+    dlon = miles / max(1.0, 69.17 * math.cos(math.radians(lat0)))
+    best = {}   # name -> (distance from the place's centre, code, distance from z)
+    for code, (lat, lon) in table.items():
+        if abs(lat - lat0) > dlat or abs(lon - lon0) > dlon or code == z or len(code) != len(z):
+            continue
+        name = _PLACES.get(code)
+        if not name or name == own or country_of_zip(code) != country:
+            continue
+        d = _miles_between(lat0, lon0, lat, lon)
+        if d > miles:
+            continue
+        clat, clon = centres[name]
+        off = _miles_between(clat, clon, lat, lon)
+        if name not in best or (off, code) < best[name][:2]:
+            best[name] = (off, code, d)
+    places = sorted(({"name": name, "zip": code, "distanceMiles": round(d, 1)}
+                     for name, (_, code, d) in best.items()),
+                    key=lambda p: (p["distanceMiles"], p["name"]))[:NEARBY_PLACES_MAX]
+    if len(_NEARBY_PLACES_CACHE) > 500:
+        _NEARBY_PLACES_CACHE.clear()
+    _NEARBY_PLACES_CACHE[key] = places
+    return places
+
+
 def is_known_zip(zip_code):
     z = _norm_zip(zip_code)
     return bool(z) and z in _zip_centroids()
