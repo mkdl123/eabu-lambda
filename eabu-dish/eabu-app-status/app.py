@@ -3,7 +3,8 @@
 GET /guest/status   (no sign-in)
     {"paused": false} normally. While scripts/kill-switch.sh has paused eabu:
     {"paused": true, "message": "..."} and the app shows the message instead of its screens.
-    Also "latestVersion" / "minVersion" when set (SSM /eabu/app-version, scripts/app_version.py):
+    Also "latestVersion" / "minVersion" (iPhone) and "androidLatestVersion" / "androidMinVersion" (Android)
+    when set (SSM /eabu/app-version, scripts/app_version.py [--android]):
     the app (2.3+) offers an update when it is older than latestVersion and asks for one (full
     screen) when it is older than minVersion.
 
@@ -60,11 +61,17 @@ def _status(data):
     return {"paused": True, "message": message}
 
 
+VERSION_KEYS = (("latest", "latestVersion"), ("min", "minVersion"),
+                # Android (Google Play) releases on its own schedule, so it has its own pair.
+                ("androidLatest", "androidLatestVersion"), ("androidMin", "androidMinVersion"))
+
+
 def _versions(data):
-    """{"latestVersion": "2.3", "minVersion": "2.0"}, leaving out anything unset or malformed."""
+    """{"latestVersion": "2.3", "minVersion": "2.0", "androidLatestVersion": ...}, leaving out anything unset
+    or malformed."""
     out = {}
     if isinstance(data, dict):
-        for src, dst in (("latest", "latestVersion"), ("min", "minVersion")):
+        for src, dst in VERSION_KEYS:
             v = str(data.get(src) or "").strip()
             if VERSION_RE.match(v):
                 out[dst] = v

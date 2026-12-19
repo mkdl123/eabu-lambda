@@ -85,3 +85,11 @@ def test_latest_only():
     fn = load("eabu-app-status")
     put_version(json.dumps({"latest": "2.3.1"}))
     assert call(fn) == {"paused": False, "latestVersion": "2.3.1"}
+
+
+@mock_aws
+def test_android_has_its_own_versions():
+    fn = load("eabu-app-status")
+    put_version(json.dumps({"latest": "2.7.6", "androidLatest": "1.0.1", "androidMin": "1.0", "androidMax": "9"}))
+    assert call(fn) == {"paused": False, "latestVersion": "2.7.6",
+                        "androidLatestVersion": "1.0.1", "androidMinVersion": "1.0"}
