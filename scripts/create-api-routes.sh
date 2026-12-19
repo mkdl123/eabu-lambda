@@ -75,6 +75,8 @@ ROUTES=(
   "GET /guest/zip EabuFavouritesFunction"
   "GET /guest/demand EabuFavouritesFunction"
   "GET /guest/nearby-places EabuFavouritesFunction"
+  "GET /guest/places EabuPlacesFunction"
+  "GET /places/pin EabuPlacesFunction"
   "POST /guest/sign-in-name EabuEmailSignInFunction"
   "POST /guest/forgot-password EabuEmailSignInFunction"
   "POST /guest/reset-password EabuEmailSignInFunction"
@@ -95,6 +97,7 @@ PUBLIC_ROUTES=(
   "GET /guest/zip"               # Use my location before sign-up: position -> nearest ZIP
   "GET /guest/demand"            # guest Home card: count of buyer requests nearby (counts only)
   "GET /guest/nearby-places"     # Nearby towns sheet: towns within 25 miles + a ZIP each (bundled data)
+  "GET /guest/places"            # Android Search: places / address suggestions / ZIP point (Amazon Location, capped per IP + per day)
   "POST /guest/ask"              # Ask eabu: a guest's one free question (limited per IP and per day)
   "POST /guest/sign-in-name"     # 2.1 sign in with email: email + password -> User Id
   "POST /guest/forgot-password"

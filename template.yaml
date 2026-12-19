@@ -1439,6 +1439,34 @@ Resources:
               Resource:
                 - !Sub 'arn:${AWS::Partition}:ssm:${Region}:${AWS::AccountId}:parameter/eabu/anthropic-api-key'
 
+  EabuPlacesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      # Android's stand-in for Apple MapKit (GET /guest/places search/suggest/zip, GET /places/pin):
+      # Amazon Location Places API, ~$0.50 per 1,000 searches; daily caps in eabu-rate-limit.
+      CodeUri: eabu-dish/eabu-places
+      Handler: app.lambda_handler
+      Environment:
+        Variables:
+          PLACES_PER_IP: "600"          # calls per IP address a UTC day (one search can be several calls)
+          PLACES_DAILY_TOTAL: "20000"   # everyone together a UTC day (~$10 at most)
+          PIN_PER_USER: "40"            # stored address pins per user a UTC day
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow   # per-IP, per-user and total daily counters
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${RateLimitTableName}'
+            - Effect: Allow   # place search, address suggestions, address pins (no resource to create)
+              Action:
+                - geo-places:SearchText
+                - geo-places:Autocomplete
+                - geo-places:Geocode
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:geo-places:${Region}::provider/default'
+
   EabuAdvertisement:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
     Properties:
