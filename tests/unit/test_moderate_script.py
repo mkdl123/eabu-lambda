@@ -98,3 +98,53 @@ def test_reports_remove_post_ban_unban_resolve(capsys):
     assert m.main(["user", "bad"]) == 0
     out = capsys.readouterr().out
     assert "Account bad: enabled" in out and "Reports about them (1)" in out
+
+
+class FakeDeletion:
+    def __init__(self):
+        self.deleted = []
+
+    def delete_user(self, user_id):
+        self.deleted.append(user_id)
+        return {"eat_services": 1, "favourites": 2}
+
+
+@mock_aws
+def test_delete_account_by_email_needs_yes_then_uses_the_apps_deletion(capsys):
+    t, m, cognito, pool = setup()
+    cognito.admin_create_user(UserPoolId=pool, Username="leaver",
+                              UserAttributes=[{"Name": "email", "Value": "leaver@example.com"}])
+    t["eabu-eat-provider"].put_item(Item={"zipcode": "19060", "ID": 5, "userId": "leaver", "title": "Cakes"})
+    fake = FakeDeletion()
+    m._deletion_code = lambda: fake
+
+    assert m.main(["delete-account", "leaver@example.com"]) == 0
+    out = capsys.readouterr().out
+    assert "leaver: enabled" in out and "leaver@example.com" in out and "1 post(s)" in out
+    assert "Nothing deleted" in out and fake.deleted == []
+
+    assert m.main(["delete-account", "leaver@example.com", "--yes"]) == 0
+    assert fake.deleted == ["leaver"]
+    assert "3 row(s) removed" in capsys.readouterr().out
+
+    assert m.main(["delete-account", "leaver", "--yes"]) == 0  # by User Id too
+    assert fake.deleted == ["leaver", "leaver"]
+
+
+@mock_aws
+def test_delete_account_unknown_user_or_email_deletes_nothing(capsys):
+    t, m, cognito, pool = setup()
+    fake = FakeDeletion()
+    m._deletion_code = lambda: fake
+    assert m.main(["delete-account", "nobody@example.com", "--yes"]) == 1
+    assert m.main(["delete-account", "nobody", "--yes"]) == 1
+    assert m.main(["delete-account", 'x"@example.com', "--yes"]) == 1
+    assert fake.deleted == []
+    assert "No account for nobody" in capsys.readouterr().out
+
+
+@mock_aws
+def test_delete_account_loads_the_lambdas_delete_user():
+    t, m, cognito, pool = setup()
+    code = m._deletion_code()
+    assert callable(code.delete_user) and code.__file__.endswith("eabu-delete-user-info/app.py")

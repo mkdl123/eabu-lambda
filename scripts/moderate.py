@@ -19,19 +19,26 @@ changes something only shows what it would do until you add --yes.
     python3 scripts/moderate.py unblock-email <email> --yes
                                                         # lift the 30-day sign-up block left by a
                                                         # deleted account, so the email can sign up now
+    python3 scripts/moderate.py delete-account <userId or email> --yes
+                                                        # an account deletion request that came by
+                                                        # email (www.eabu.net/delete-account: within
+                                                        # 7 days): deletes the account and all its data
+                                                        # exactly like the app's Delete Account
     python3 scripts/moderate.py set-limit <userId> <posts> --yes
                                                         # let a seller who emailed contact@ post more:
                                                         # <posts> in any 30 days (normal is 15);
                                                         # `set-limit <userId> default --yes` undoes it
 
 category is eat, live, move, lifestyle or other ("Something else": listings only). A listing is a seller's post, a request a buyer's.
-The report email shows the category, ZIP and ID. To delete an account and all its data
-for good, use scripts/delete_user.py instead.
+The report email shows the category, ZIP and ID. delete-account runs the same code as
+scripts/delete_user.py (which also processes the eabu-delete table with --pending).
 
 Runs with your local AWS credentials (needs a Python with boto3).
 """
 import argparse
 import hashlib
+import importlib.util
+import os
 import sys
 from datetime import datetime, timezone
 
@@ -162,6 +169,74 @@ def ban(user_id):
     return counts
 
 
+def _deletion_code():
+    """The app's own Delete Account code (eabu-delete-user-info), so both delete exactly the same."""
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    sys.path.insert(0, os.path.join(root, "eabu-dish", "python"))
+    spec = importlib.util.spec_from_file_location(
+        "eabu_delete_user_info", os.path.join(root, "eabu-dish", "eabu-delete-user-info", "app.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def find_accounts(who):
+    """User Ids for a User Id, or for an account email (sign-up keeps emails unique, so 0 or 1)."""
+    who = who.strip()
+    if "@" not in who:
+        return [who] if account_status(who) != "no account" else []
+    if '"' in who or "\\" in who:
+        return []
+    users = _all_users(Filter=f'email = "{who}"')
+    if not users:  # the filter is exact in some setups; try the lower-case form too
+        users = _all_users(Filter=f'email = "{who.lower()}"')
+    return [u["Username"] for u in users]
+
+
+def _all_users(**kwargs):
+    users, token = [], None
+    while True:
+        page = cognito.list_users(UserPoolId=POOL_ID, **kwargs, **({"PaginationToken": token} if token else {}))
+        users += page.get("Users", [])
+        token = page.get("PaginationToken")
+        if not token:
+            return users
+
+
+def account_email(user_id):
+    try:
+        user = cognito.admin_get_user(UserPoolId=POOL_ID, Username=user_id)
+    except cognito.exceptions.UserNotFoundException:
+        return None
+    return {a["Name"]: a["Value"] for a in user.get("UserAttributes", [])}.get("email")
+
+
+def delete_account(who, yes):
+    """Delete an account and all its data, as the app's Delete Account does (email requests)."""
+    found = find_accounts(who)
+    if not found:
+        print(f"No account for {who}.")
+        return 1
+    if len(found) > 1:
+        print(f"{len(found)} accounts use {who}: {', '.join(found)}. Run it again with the User Id.")
+        return 1
+    uid = found[0]
+    ads = [a for a in ads_of(uid) if a.get("status") != "removed"]
+    print(f"{uid}: {account_status(uid)}, account email {account_email(uid) or '(none)'}")
+    print(f"  {len(posts_of(uid))} post(s), {len(offers_by(uid))} offer(s) made, {len(ads)} ad(s), "
+          f"plus favourites, interest, ratings, reports, pictures and post credits.")
+    print("  Check the request came from the account email above before deleting.")
+    if any(a.get("paid") is True and a.get("autoRenew") is not False for a in ads):
+        print("  They have a paid ad: deleting doesn't cancel its Apple subscription; tell them to cancel it on their iPhone.")
+    if not yes:
+        print("Nothing deleted. Add --yes to delete the account and all its data for good.")
+        return 0
+    counts = _deletion_code().delete_user(uid)
+    print(f"Deleted {uid}: {sum(counts.values())} row(s) removed; the email can't sign up again for 30 days.")
+    print("Reply to them to confirm it's done.")
+    return 0
+
+
 def unban(user_id):
     cognito.admin_enable_user(UserPoolId=POOL_ID, Username=user_id)
 
@@ -230,6 +305,9 @@ def main(argv=None):
     ue = sub.add_parser("unblock-email")
     ue.add_argument("email")
     ue.add_argument("--yes", action="store_true")
+    da = sub.add_parser("delete-account")
+    da.add_argument("who", help="User Id or account email")
+    da.add_argument("--yes", action="store_true")
     sl = sub.add_parser("set-limit")
     sl.add_argument("user_id")
     sl.add_argument("posts", help="posts in any 30 days, or 'default'")
@@ -346,6 +424,8 @@ def main(argv=None):
         table.delete_item(Key=key)
         print("Unblocked: this email can create a new account now.")
         return 0
+    if args.cmd == "delete-account":
+        return delete_account(args.who, args.yes)
     if args.cmd == "set-limit":
         return set_limit(args.user_id, args.posts, args.yes)
     return 1
