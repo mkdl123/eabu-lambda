@@ -422,8 +422,11 @@ Resources:
             - Effect: Allow
               Action:
                 - cognito-identity:DeleteIdentities
+              # DeleteIdentities takes only identity IDs, so AWS checks it against "identitypool/"
+              # with no pool ID and the pool's own ARN never matched (AccessDenied on every account
+              # deletion until 2026-12-18). The ID comes from GetId with the caller's own token.
               Resource:
-                - !Sub 'arn:${AWS::Partition}:cognito-identity:${Region}:${AWS::AccountId}:identitypool/${IdentityPoolId}'
+                - !Sub 'arn:${AWS::Partition}:cognito-identity:${Region}:${AWS::AccountId}:identitypool/*'
             - Effect: Allow
               Action:
                 - cognito-idp:AdminGetUser
