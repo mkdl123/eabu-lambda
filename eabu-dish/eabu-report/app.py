@@ -29,7 +29,9 @@ REPORT_EMAIL = os.environ.get("REPORT_EMAIL", "")
 
 # "discovered": a "Discovered near you" find from the web; reportedUserId is then "eabu-discovered",
 # zipcode its areaZip and itemId its ID (scripts/moderate.py remove-discovered).
-CONTENT_TYPES = ("post", "request", "offer", "ad", "profile", "discovered")
+# "community": a "From our community" card (from the Facebook group); reportedUserId "eabu-community",
+# zipcode and itemId its keys (scripts/community.py remove).
+CONTENT_TYPES = ("post", "request", "offer", "ad", "profile", "discovered", "community")
 REASONS = {
     "spam": "Spam or misleading",
     "offensive": "Offensive, hateful or sexual content",

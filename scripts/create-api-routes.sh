@@ -67,6 +67,9 @@ ROUTES=(
   "POST /share-link EabuPublicPostFunction"
   "GET /public-post/{token} EabuPublicPostFunction"
   "GET /discovered EabuDiscoveredFunction"
+  "GET /community EabuCommunityFunction"
+  "POST /community/claim EabuCommunityFunction"
+  "GET /guest/community EabuCommunityFunction"
   "POST /ask EabuAskFunction"
   "POST /guest/ask EabuAskFunction"
   "GET /guest/feed EabuFavouritesFunction"
@@ -94,6 +97,7 @@ PUBLIC_ROUTES=(
   "GET /guest/feed"              # 1.9 browsing before sign-up: no contact details, limited per IP
   "GET /guest/discovered"
   "GET /guest/ads"
+  "GET /guest/community"         # From our community cards: no contact email, limited per IP
   "GET /guest/zip"               # Use my location before sign-up: position -> nearest ZIP
   "GET /guest/demand"            # guest Home card: count of buyer requests nearby (counts only)
   "GET /guest/nearby-places"     # Nearby towns sheet: towns within 25 miles + a ZIP each (bundled data)

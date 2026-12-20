@@ -271,6 +271,10 @@ Parameters:
     Type: String
     Default: eabu-discovered
     Description: Weekly "Discovered near you" food finds per area (scripts/create-discovered-table.sh).
+  CommunityTableName:
+    Type: String
+    Default: eabu-community
+    Description: '"From our community" cards copied, with consent, from the eabu Facebook group (scripts/create-community-table.sh).'
   DiscoverMaxAreas:
     Type: String
     Default: "40"
@@ -341,9 +345,17 @@ Resources:
         Variables:
           USER_POOL_ID: !Ref UserPoolId
           IDENTITY_POOL_ID: !Ref IdentityPoolId
+          COMMUNITY_TABLE_NAME: !Ref CommunityTableName
       Policies:
         - Version: '2012-10-17'
           Statement:
+            # Claims the user made on "From our community" cards lose their User Id.
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${CommunityTableName}'
             # Account deletion (Delete Account in the app): find and remove the user's rows everywhere.
             - Effect: Allow
               Action:
@@ -1824,6 +1836,43 @@ Resources:
                 - lambda:InvokeFunction
               Resource:
                 - !GetAtt EabuDiscoverFunction.Arn
+
+  # "From our community" cards (business posts from the eabu Facebook group, added by scripts/community.py
+  # with each member's consent): GET /community, GET /guest/community, POST /community/claim.
+  EabuCommunityFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: eabu-dish/eabu-community
+      Handler: app.lambda_handler
+      Environment:
+        Variables:
+          COMMUNITY_TABLE_NAME: !Ref CommunityTableName
+          REPORT_EMAIL: !Ref ReportEmail
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow   # per-user / per-IP hourly read limit; claims per user a day
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${RateLimitTableName}'
+            - Effect: Allow   # read the cards; record a claim
+              Action:
+                - dynamodb:Scan
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${CommunityTableName}'
+            - Effect: Allow   # presigned links to the cards' pictures
+              Action:
+                - s3:GetObject
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:s3:::${IdentityBucketName}/community/*'
+            - Effect: Allow   # tell the admin about a claim
+              Action:
+                - ses:SendEmail
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:ses:${Region}:${AWS::AccountId}:identity/eabu.net'
 
   ProviderGetLifestyleFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction

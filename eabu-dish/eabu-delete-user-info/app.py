@@ -7,6 +7,7 @@ The signed-in user can delete only themselves. In one go this removes:
   - their favourites, and other people's favourites of them;
   - their ads, post-credit balance, legacy identity record, service requests and feedback;
   - their profile picture;
+  - their User Id on any "From our community" card they claimed;
   - their Cognito identity-pool identity (found with the caller's own sign-in token);
   - their Cognito sign-in account (last, so a failure part-way can be retried by tapping again).
 
@@ -70,6 +71,7 @@ service_requests = _table("EABU_SERVICE_REQUEST_TABLE", "eabu-service-request")
 feedback = _table("EABU_FEEDBACK_TABLE_NAME", "eabu-feedback")
 delete_requests = _table("EABU_DELETE_TABLE", "eabu-delete")
 blocked_emails = _table("BLOCKED_EMAILS_TABLE_NAME", "eabu-blocked-emails")
+community = _table("COMMUNITY_TABLE_NAME", "eabu-community")
 
 
 def _scan_all(table, **kwargs):
@@ -126,6 +128,24 @@ def _delete_identity(event):
         cognito_identity.delete_identities(IdentityIdsToDelete=[identity_id])
     except Exception:  # best effort: never let this stop the account deletion
         logger.exception("Could not delete the identity-pool identity")
+
+
+def _forget_community_claims(user_id):
+    """Claims on "From our community" cards lose the User Id: a pending one is cleared (the card
+    stays), an approved one keeps only its status. Best effort: never stops the deletion."""
+    try:
+        rows = _scan_all(community, FilterExpression=Attr("claimUserId").eq(user_id))
+        for row in rows:
+            if row.get("claimStatus") == "requested":
+                community.update_item(Key={"zipcode": row["zipcode"], "ID": row["ID"]},
+                                      UpdateExpression="REMOVE claimUserId, claimedAt, claimStatus")
+            else:
+                community.update_item(Key={"zipcode": row["zipcode"], "ID": row["ID"]},
+                                      UpdateExpression="REMOVE claimUserId")
+        return len(rows)
+    except (BotoCoreError, ClientError):
+        logger.exception("Could not clear community claims")
+        return 0
 
 
 def delete_user(user_id: str) -> dict:
@@ -194,6 +214,7 @@ def delete_user(user_id: str) -> dict:
     counts["feedback"] = _delete_rows(feedback, rows, ("createdAt", "ID"))
 
     s3.delete_object(Bucket=BUCKET, Key=f"{user_id}/profile.jpg")
+    counts["community_claims"] = _forget_community_claims(user_id)
 
     if email:
         now = int(time.time())

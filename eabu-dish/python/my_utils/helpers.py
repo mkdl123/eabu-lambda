@@ -409,11 +409,16 @@ _s3_client = None
 # Ads (category "ad") may have up to four pictures too, at ads/{ID}/{slot}.jpg: outside listings/,
 # whose pictures the bucket deletes after 60 days, because ads can run longer.
 AD_PICTURE_CATEGORY = "ad"
+# "From our community" cards (eabu-community, added by an admin from the Facebook group with the
+# member's consent) keep theirs at community/{ID}/{slot}.jpg (scripts/community.py uploads them).
+COMMUNITY_PICTURE_CATEGORY = "community"
 
 
 def listing_picture_key(category: str, item_id, slot: str) -> str:
     if category == AD_PICTURE_CATEGORY:
         return f"ads/{int(item_id)}/{slot}.jpg"
+    if category == COMMUNITY_PICTURE_CATEGORY:
+        return f"community/{int(item_id)}/{slot}.jpg"
     return f"listings/{category}/{int(item_id)}/{slot}.jpg"
 
 
