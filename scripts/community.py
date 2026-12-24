@@ -58,6 +58,7 @@ KEEP_DAYS = 60
 MAX_PICTURE_BYTES = 5 * 1024 * 1024  # Rekognition's limit for image bytes
 DEFAULT_ZIP = "19060"  # used when no ZIP is given: a card needs one to be shown near anyone
 NO_CONSENT_NOTE = "not recorded"
+NOT_ASKED = "not asked yet"  # posted before asking the member: `list` marks these
 LIMITS = {"business": 80, "title": 100, "description": 2000, "consent": 300}
 
 
@@ -198,7 +199,8 @@ def _line(i):
     expires = datetime.fromtimestamp(int(i.get("expiresAt", 0)), timezone.utc).strftime("%Y-%m-%d")
     claim = f" claim={i['claimStatus']} by {i.get('claimUserId')}" if i.get("claimStatus") else ""
     return (f"{i['zipcode']:>7} {int(i['ID']):>5}  {i.get('status', ''):8} {i.get('category', ''):9} "
-            f"{i.get('businessName', '')} - {i.get('title', '')}  (until {expires}){claim}")
+            f"{i.get('businessName', '')} - {i.get('title', '')}  (until {expires}){claim}"
+            f"{'  ** not asked yet' if i.get('consent') == NOT_ASKED else ''}")
 
 
 def cmd_list(args):
@@ -382,12 +384,16 @@ def _check_picture_answer(value):
 def cmd_new(args):
     print("Add a post from the Facebook group. Nothing is added until you say yes at the end.\n"
           "Press Ctrl+C to stop at any time.")
-    if not _yes("Did this member say yes to being shown on eabu?"):
-        print("Ask them first (the announcement or the membership question). Nothing added.")
+    print("\nDid this member say yes to being shown on eabu? y, n, or Enter if you haven't asked yet")
+    while (agreed := input("> ").strip().lower()) not in ("y", "yes", "n", "no", ""):
+        print("  Type y or n, or just press Enter.")
+    if agreed in ("n", "no"):
+        print("They said no, so nothing was added.")
         return
-    a = argparse.Namespace()
-    a.consent = _ask('How and when did they agree? e.g. commented YES on the announcement 2026-12-24',
-                     _check_text("consent"), optional=True)
+    a = argparse.Namespace(consent=NOT_ASKED)
+    if agreed:
+        a.consent = _ask('How and when did they agree? e.g. commented YES on the announcement 2026-12-24',
+                         _check_text("consent"), optional=True)
     a.zip = _ask("ZIP or PIN code of the business", _check_zip, optional=True, blank=f"use {DEFAULT_ZIP}")
     choices = "\n".join(f"  {n}. {label}" for n, (_, label) in enumerate(CATEGORY_LABELS, 1))
     a.category = _ask(f"Category (type the number)\n{choices}\n ", _check_category, optional=True,

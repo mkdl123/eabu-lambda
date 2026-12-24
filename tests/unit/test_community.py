@@ -323,3 +323,15 @@ def test_interactive_enter_skips_everything_but_the_business(monkeypatch):
     s.main(["new"])
     row = t.get_item(Key={"zipcode": s.DEFAULT_ZIP, "ID": 101})["Item"]
     assert row["title"] == "Asha's Kitchen" and row["category"] == "other"
+
+
+@mock_aws
+def test_not_asked_yet_is_posted_and_marked_in_the_list(monkeypatch, capsys):
+    t = make_table()
+    s = _script()
+    _answers(monkeypatch, "", ZIP, "1", "Asha's Kitchen", "Meals", ".", "", "", "", "", "", "y")
+    s.main(["new"])
+    row = t.get_item(Key={"zipcode": ZIP, "ID": 101})["Item"]
+    assert row["status"] == "active" and row["consent"] == s.NOT_ASKED
+    s.main(["list"])
+    assert "** not asked yet" in capsys.readouterr().out
