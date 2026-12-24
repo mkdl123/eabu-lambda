@@ -7,9 +7,10 @@ POST /share-link                 (signed in)  {"kind": "seller"|"buyer", "catego
 GET  /public-post/{token}        (no sign-in: the website's preview function calls it)
     The post's safe fields only: kind, category, title, a short description, ZIP, date and
     a short-lived link to the first listing picture. Never the phone, email, address,
-    location or User Id. 404 once the post is gone (deleted, removed or expired).
+    location or User Id. A community card (kind "community") has its whole text, phone numbers
+    and emails masked, and the business name; its link comes with the card (shareUrl), so guests
+    can share it without signing in. 404 once the post is gone (deleted, removed or expired).
 """
-import hashlib
 import hmac
 import logging
 import os
@@ -19,45 +20,27 @@ import time
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from my_utils import helpers
+from my_utils import helpers, share_links
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 REGION = os.environ.get("REGION_NAME", "us-east-1")
-SITE = os.environ.get("SHARE_SITE_URL", "https://www.eabu.net")
-SECRET_PARAM = os.environ.get("SHARE_SECRET_PARAM", "/eabu/share-link-secret")
 DESC_MAX = 300
 KINDS = {"seller": ("s", "PROVIDER"), "buyer": ("b", "CONSUMER")}
-KIND_BY_CODE = {code: kind for kind, (code, _) in KINDS.items()}
+COMMUNITY = "community"  # "From our community" cards: eabu-community puts the link on each card
+KIND_BY_CODE = {"c": COMMUNITY, **{code: kind for kind, (code, _) in KINDS.items()}}
 CATEGORY_LABEL = {"eat": "Food", "live": "Household", "move": "Transport", "lifestyle": "Lifestyle", "other": "Other"}
 ZIP_RE = re.compile(r"^[A-Za-z0-9]{1,10}$")
-TOKEN_RE = re.compile(r"^([sb])-(eat|live|move|lifestyle|other)-([A-Za-z0-9]{1,10})-([0-9]{1,12})-([0-9a-f]{20})$")
+TOKEN_RE = re.compile(r"^([sbc])-(eat|live|move|lifestyle|other)-([A-Za-z0-9]{1,10})-([0-9]{1,12})-([0-9a-f]{20})$")
 
 dynamodb = boto3.resource("dynamodb", region_name=REGION)
-ssm = boto3.client("ssm", region_name=REGION)
 s3 = boto3.client("s3", region_name=REGION)
-_secret = None
-
-
-def _key():
-    global _secret
-    if _secret is None:
-        _secret = ssm.get_parameter(Name=SECRET_PARAM, WithDecryption=True)["Parameter"]["Value"].encode()
-    return _secret
-
-
-def _sign(code, category, zipcode, item_id):
-    msg = f"{code}-{category}-{zipcode}-{item_id}".encode()
-    return hmac.new(_key(), msg, hashlib.sha256).hexdigest()[:20]
-
-
-def make_token(kind, category, zipcode, item_id):
-    code = KINDS[kind][0]
-    return f"{code}-{category}-{zipcode}-{item_id}-{_sign(code, category, zipcode, item_id)}"
 
 
 def _table(kind, category):
+    if kind == COMMUNITY:
+        return dynamodb.Table(os.environ.get("COMMUNITY_TABLE_NAME", "eabu-community"))
     role = KINDS[kind][1]
     return dynamodb.Table(os.environ.get(f"{category.upper()}_{role}_TABLE_NAME", f"eabu-{category}-{role.lower()}"))
 
@@ -66,6 +49,8 @@ def _live_post(kind, category, zipcode, item_id):
     """The post row, or None when it doesn't exist or has expired (TTL can lag a day or two)."""
     item = _table(kind, category).get_item(Key={"zipcode": zipcode, "ID": item_id}).get("Item")
     if not item or int(item.get("expiresAt") or 0) and int(item["expiresAt"]) < time.time():
+        return None
+    if kind == COMMUNITY and item.get("status") != "active":  # claimed or taken down
         return None
     return item
 
@@ -97,7 +82,7 @@ def _share_link(event):
         return helpers._response(404, {"msg": "Post not found"})
     if _live_post(kind, category, zipcode, item_id) is None:
         return helpers._response(404, {"msg": "Post not found"})
-    return helpers._response(200, {"url": f"{SITE}/p/{make_token(kind, category, zipcode, item_id)}"})
+    return helpers._response(200, {"url": share_links.url(KINDS[kind][0], category, zipcode, item_id)})
 
 
 def _public_post(event):
@@ -106,7 +91,7 @@ def _public_post(event):
     if not m:
         return helpers._response(404, {"msg": "Post not found"})
     code, category, zipcode, item_id, sig = m.groups()
-    if not hmac.compare_digest(sig, _sign(code, category, zipcode, int(item_id))):
+    if not hmac.compare_digest(sig, share_links.sign(code, category, zipcode, int(item_id))):
         return helpers._response(404, {"msg": "Post not found"})
     kind = KIND_BY_CODE[code]
     item = _live_post(kind, category, zipcode, int(item_id))
@@ -115,13 +100,18 @@ def _public_post(event):
     body = {"kind": kind, "category": category, "categoryLabel": CATEGORY_LABEL[category],
             "title": _short(item.get("title"))[:120], "description": _short(item.get("description")),
             "zipcode": zipcode, "createdAt": str(item.get("createdAt") or "")[:10], "picture": None}
-    if kind == "seller":
+    if kind == COMMUNITY:  # the whole post, so the member it belongs to can check it
+        body["title"] = share_links.mask_contacts(body["title"])
+        body["businessName"] = share_links.mask_contacts(_short(item.get("businessName")))
+        body["description"] = share_links.mask_contacts(str(item.get("description") or ""))
+    if kind != "buyer":
         slot = helpers.cover_slot(item)  # the cover picture (first picture if none is marked)
         if slot:
             body["picture"] = s3.generate_presigned_url(
                 "get_object", ExpiresIn=600,
                 Params={"Bucket": os.environ.get("IDENTITY_BUCKET_NAME", "eabu-identity-pictures"),
-                        "Key": helpers.listing_picture_key(category, item_id, slot)})
+                        "Key": helpers.listing_picture_key(
+                            helpers.COMMUNITY_PICTURE_CATEGORY if kind == COMMUNITY else category, item_id, slot)})
     return helpers._response(200, body)
 
 

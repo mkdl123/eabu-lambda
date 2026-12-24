@@ -44,11 +44,11 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import boto3
-from boto3.dynamodb.conditions import Attr
+from botocore.exceptions import BotoCoreError, ClientError
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "eabu-dish", "python"))
-from my_utils import content_filter, helpers  # noqa: E402
+from my_utils import content_filter, helpers, share_links  # noqa: E402
 
 REGION = "us-east-1"
 TABLE = os.environ.get("COMMUNITY_TABLE_NAME", "eabu-community")
@@ -179,6 +179,8 @@ def _save(item, pictures):
         item[f"picture{slot}"] = now
     table.put_item(Item=item)
     print(f"Added: zip {item['zipcode']} ID {item['ID']}")
+    if _share_url(item):
+        print(f"Link to share: {_share_url(item)}")
 
 
 def _cards(include_all=False):
@@ -203,10 +205,20 @@ def _line(i):
             f"{'  ** not asked yet' if i.get('consent') == NOT_ASKED else ''}")
 
 
+def _share_url(card):
+    """The card's web page, to send to the member or paste in the group ('' if it can't be made)."""
+    try:
+        return share_links.community_url(card)
+    except (BotoCoreError, ClientError):
+        return ""
+
+
 def cmd_list(args):
     cards = _cards(args.all)
     for i in cards:
         print(_line(i))
+        if i.get("status") == "active" and _share_url(i):
+            print(f"{'':15}{_share_url(i)}")
     print(f"{len(cards)} card(s)")
 
 

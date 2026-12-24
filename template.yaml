@@ -755,6 +755,9 @@ Resources:
     Properties:
       CodeUri: eabu-dish/eabu-public-post
       Handler: app.lambda_handler
+      Environment:
+        Variables:
+          COMMUNITY_TABLE_NAME: !Ref CommunityTableName
       Policies:
         - Version: '2012-10-17'
           Statement:
@@ -771,11 +774,13 @@ Resources:
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${LifestyleConsumerTableName}'
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${LifestyleProviderTableName}'
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${OtherProviderTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${CommunityTableName}'
             - Effect: Allow   # the first listing picture, for the page's preview image
               Action:
                 - s3:GetObject
               Resource:
                 - !Sub 'arn:${AWS::Partition}:s3:::${IdentityBucketName}/listings/*'
+                - !Sub 'arn:${AWS::Partition}:s3:::${IdentityBucketName}/community/*'
             - Effect: Allow   # the link-signing secret (SecureString, AWS-managed key)
               Action:
                 - ssm:GetParameter
@@ -1873,6 +1878,11 @@ Resources:
                 - ses:SendEmail
               Resource:
                 - !Sub 'arn:${AWS::Partition}:ses:${Region}:${AWS::AccountId}:identity/eabu.net'
+            - Effect: Allow   # signs each card's share link
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:ssm:${Region}:${AWS::AccountId}:parameter/eabu/share-link-secret'
 
   ProviderGetLifestyleFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction

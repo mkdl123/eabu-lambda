@@ -10,7 +10,8 @@ GET /community?zip=&category=        (signed in, read-limited) the active cards 
 GET /guest/community?zip=&category=  (public, limited per IP) the same without contactEmail, and with
                                       phone numbers and emails in the text masked (contactHidden: true).
 Response: {"Items": [{ID, zipcode, category, businessName, title, description, facebookUrl, website,
-           contactEmail, createdAt, distanceMiles, pictures, coverSlot}], "Count", "radiusMiles", "placeName"}
+           contactEmail, createdAt, distanceMiles, pictures, coverSlot,
+           shareUrl}], "Count", "radiusMiles", "placeName"}
 
 POST /community/claim {zipcode, ID}  (signed in) "Is this your business?". If the admin recorded the
 member's email (only its SHA-256, claimEmailHash) and it is the caller's verified account email, the
@@ -26,7 +27,6 @@ The consent note and claimEmailHash are never returned. Nothing here logs reques
 import json
 import logging
 import os
-import re
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -34,7 +34,7 @@ from decimal import Decimal
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from my_utils import helpers
+from my_utils import helpers, share_links
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -56,9 +56,6 @@ CLAIMS_PER_DAY = 5
 PUBLIC_FIELDS = ("ID", "zipcode", "category", "businessName", "title", "description", "facebookUrl", "website",
                  "contactEmail", "createdAt", "picture1", "picture2", "picture3", "picture4", "coverSlot")
 GUEST_HIDDEN_FIELDS = ("contactEmail",)
-GUEST_MASK = "[sign up to see]"
-_EMAIL_IN_TEXT = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_PHONE_IN_TEXT = re.compile(r"(?<!\w)(?:\+?(?:1|91)[\s.-]?)?\(?\d{3,5}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\w)")
 # The seller post form's limits (title 25 characters, details 500).
 PREFILL_TITLE, PREFILL_DESCRIPTION = 25, 500
 
@@ -100,10 +97,6 @@ def _active_cards(force=False):
     return cards
 
 
-def _mask(text):
-    return _PHONE_IN_TEXT.sub(GUEST_MASK, _EMAIL_IN_TEXT.sub(GUEST_MASK, text))
-
-
 def _public(item, guest):
     out = {k: item[k] for k in PUBLIC_FIELDS if k in item}
     if guest:
@@ -111,9 +104,18 @@ def _public(item, guest):
             out.pop(k, None)
         for k in ("title", "description"):
             if isinstance(out.get(k), str):
-                out[k] = _mask(out[k])
+                out[k] = share_links.mask_contacts(out[k])
         out["contactHidden"] = True
     return out
+
+
+def _add_share_links(cards):
+    """shareUrl (www.eabu.net/p/c-...) on each card: no sign-in needed to share one."""
+    try:
+        for card in cards:
+            card["shareUrl"] = share_links.community_url(card)
+    except (BotoCoreError, ClientError):
+        logger.exception("Share links unavailable")  # the cards still show
 
 
 def list_cards(event):
@@ -133,6 +135,7 @@ def list_cards(event):
     for card in cards:
         for slot in helpers.PICTURE_SLOTS:
             card.pop(f"picture{slot}", None)
+    _add_share_links(cards)
     return _json(200, {"Items": cards, "Count": len(cards),
                        "radiusMiles": round(helpers.nearby_miles(zip_code), 2),
                        "placeName": helpers.place_name(zip_code)})

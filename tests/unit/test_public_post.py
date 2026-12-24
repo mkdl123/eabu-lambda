@@ -9,6 +9,8 @@ from moto import mock_aws
 from test_lifestyle import make_tables, ZIP
 from test_security import load, post
 
+from my_utils import share_links
+
 REGION = "us-east-1"
 
 
@@ -30,7 +32,7 @@ def setup():
                           "expiresAt": int(time.time()) + 86400})
     seller.put_item(Item={"zipcode": ZIP, "ID": 8, "userId": "sam", "title": "Old", "expiresAt": int(time.time()) - 10})
     fn = load("eabu-public-post")
-    fn._secret = None
+    share_links._secret = None
     return fn
 
 
@@ -93,3 +95,27 @@ def test_buyer_request_page_has_no_picture():
     token = json.loads(link(fn, kind="buyer", category="move", zipcode=ZIP, ID=3)["body"])["url"].rsplit("/", 1)[1]
     shown = json.loads(page(fn, token)["body"])
     assert token.startswith("b-move-") and shown["kind"] == "buyer" and shown["picture"] is None
+
+
+@mock_aws
+def test_community_card_page_from_the_link_guests_get():
+    import test_community as tc
+    boto3.client("ssm", region_name=REGION).put_parameter(
+        Name="/eabu/share-link-secret", Value="test-secret", Type="SecureString")
+    share_links._secret = None
+    t = tc.make_table()
+    tc.card(t, 101, picture1="t", claimEmailHash="abc")
+    got = tc.items(tc.fn().lambda_handler(tc.guest({"zip": tc.ZIP}), None))[0]
+    assert got["shareUrl"].startswith("https://www.eabu.net/p/c-eat-19060-101-")
+    token = got["shareUrl"].rsplit("/", 1)[1]
+    fn = load("eabu-public-post")
+    shown = json.loads(page(fn, token)["body"])
+    assert shown["kind"] == "community" and shown["businessName"] == "Asha's Kitchen"
+    assert shown["description"] == "Tiffin daily. Call [sign up to see] or [sign up to see]"
+    assert "community/101/1.jpg" in shown["picture"]
+    assert not {"contactEmail", "consent", "claimEmailHash"} & set(shown)
+    assert page(fn, token.replace("-101-", "-102-"))["statusCode"] == 404
+    assert page(fn, "s" + token[1:])["statusCode"] == 404, "the signature covers the kind"
+    t.update_item(Key={"zipcode": tc.ZIP, "ID": 101}, UpdateExpression="SET #s = :c",
+                  ExpressionAttributeNames={"#s": "status"}, ExpressionAttributeValues={":c": "claimed"})
+    assert page(fn, token)["statusCode"] == 404, "claimed: it's the member's own listing now"
