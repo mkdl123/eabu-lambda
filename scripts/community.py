@@ -5,6 +5,9 @@ Only for members who said yes (the group's membership question, or answering the
 --consent records how and when, and is never shown in the app. Copy the post by hand from the
 group; don't use a tool to read Facebook (its terms forbid it). Nothing changes until you add --yes.
 
+    python3 scripts/community.py            # asks what to do, then for each detail (easiest)
+    python3 scripts/community.py new        # straight to adding a post, one question at a time
+
     python3 scripts/community.py add --zip 19060 --category eat --business "Asha's Kitchen" \\
         --title "Home-cooked Indian meals" --description "Fresh tiffin..." \\
         --consent "commented YES on the announcement 2026-12-20" \\
@@ -27,11 +30,15 @@ group; don't use a tool to read Facebook (its terms forbid it). Nothing changes 
                                                        # the member asked to take it down (within 24 h):
                                                        # deletes the card and its pictures
 
+Every detail is optional: no ZIP means 19060, no category means other, no title uses the
+description's first line (else the business name). Only a card with nothing to show is refused.
 category is eat, live (Household), move (Transport), lifestyle or other (Something else).
 Runs with your local AWS credentials (needs a Python with boto3).
 """
 import argparse
 import os
+import re
+import shlex
 import sys
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -49,6 +56,8 @@ BUCKET = os.environ.get("IDENTITY_BUCKET_NAME", "eabu-identity-pictures")
 CATEGORIES = ("eat", "live", "move", "lifestyle", "other")
 KEEP_DAYS = 60
 MAX_PICTURE_BYTES = 5 * 1024 * 1024  # Rekognition's limit for image bytes
+DEFAULT_ZIP = "19060"  # used when no ZIP is given: a card needs one to be shown near anyone
+NO_CONSENT_NOTE = "not recorded"
 LIMITS = {"business": 80, "title": 100, "description": 2000, "consent": 300}
 
 
@@ -75,19 +84,23 @@ def _https(url, what):
 
 def build_item(args, item_id, now=None):
     """The table row for `add` (checks everything; raises SystemExit with the reason)."""
-    zip_code = helpers._norm_zip(args.zip)
+    zip_code = helpers._norm_zip(args.zip or DEFAULT_ZIP)
     if not zip_code or not helpers.is_known_zip(zip_code):
         raise SystemExit(f"Unknown ZIP or PIN code: {args.zip}")
-    if args.category not in CATEGORIES:
+    category = args.category or "other"
+    if category not in CATEGORIES:
         raise SystemExit(f"category must be one of {', '.join(CATEGORIES)}")
-    fields = {"business": args.business, "title": args.title, "description": args.description,
-              "consent": args.consent}
+    business, title, description, consent = (
+        str(v or "").strip() for v in (args.business, args.title, args.description, args.consent))
+    if not (business or title or description or args.pictures):
+        raise SystemExit("There's nothing to show: give a business name, title, description or picture")
+    if not title:  # the app shows the title large, so it's never blank
+        title = (description.splitlines() or [""])[0][:LIMITS["title"]] or business or "Local business"
+    fields = {"business": business, "title": title, "description": description, "consent": consent}
     for name, value in fields.items():
-        if not str(value or "").strip():
-            raise SystemExit(f"--{name} is required")
         if len(value) > LIMITS[name]:
             raise SystemExit(f"--{name} is longer than {LIMITS[name]} characters")
-    text = {"title": f"{args.business} {args.title}", "description": args.description}
+    text = {"title": f"{business} {title}", "description": description}
     if content_filter.blocked_text_field(text, ("title", "description")):
         raise SystemExit("The text has words eabu doesn't allow (sexual or adult content)")
     bad = content_filter.prohibited_item_field(text)
@@ -100,11 +113,11 @@ def build_item(args, item_id, now=None):
     item = {
         "zipcode": zip_code,
         "ID": int(item_id),
-        "category": args.category,
-        "businessName": args.business.strip(),
-        "title": args.title.strip(),
-        "description": args.description.strip(),
-        "consent": args.consent.strip(),
+        "category": category,
+        "businessName": business,
+        "title": title,
+        "description": description,
+        "consent": consent or NO_CONSENT_NOTE,
         "status": "active",
         "createdAt": now.isoformat(),
         "expiresAt": _expires(now),
@@ -141,13 +154,21 @@ def check_pictures(paths):
 def cmd_add(args):
     item = build_item(args, 0)
     pictures = check_pictures(args.pictures or [])
-    print(f"{item['businessName']} - {item['title']} ({item['category']}, {item['zipcode']}, "
-          f"{helpers.place_name(item['zipcode']) or 'unknown place'})")
-    print(f"  {item['description'][:200]}")
-    print(f"  pictures: {len(pictures)}; consent: {item['consent']}")
+    _preview(item, pictures)
     if not args.yes:
         print("Nothing added. Add --yes to add it.")
         return
+    _save(item, pictures)
+
+
+def _preview(item, pictures):
+    print(f"{item['businessName'] or '(no business name)'} - {item['title']} ({item['category']}, {item['zipcode']}, "
+          f"{helpers.place_name(item['zipcode']) or 'unknown place'})")
+    print(f"  {item['description'][:200]}")
+    print(f"  pictures: {len(pictures)}; consent: {item['consent']}")
+
+
+def _save(item, pictures):
     table = _table()
     item["ID"] = int(helpers.increment_counter(100, table))
     now = item["createdAt"]
@@ -256,16 +277,191 @@ def cmd_remove(args):
     print("Removed.")
 
 
+# Interactive: `new` asks for each detail, no command at all shows a menu.
+
+CATEGORY_LABELS = (("eat", "Food"), ("live", "Household"), ("move", "Transport"),
+                   ("lifestyle", "Lifestyle"), ("other", "Something else"))
+CONTACT_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]{2,}|\+?\(?\d(?:[\s().-]*\d){9,}")
+
+
+def _ask(question, check=None, optional=False, blank="skip"):
+    """Asks until the answer passes `check` (which returns the value or raises SystemExit)."""
+    while True:
+        print(f"\n{question}{f' (optional, Enter to {blank})' if optional else ''}")
+        answer = input("> ").strip()
+        if not answer:
+            if optional:
+                return ""
+            print("  This one is needed.")
+            continue
+        try:
+            return check(answer) if check else answer
+        except SystemExit as e:
+            print(f"  {e}. Try again.")
+
+
+def _yes(question):
+    print()
+    while (answer := input(f"{question} (y/n) ").strip().lower()) not in ("y", "yes", "n", "no"):
+        print("  Type y or n.")
+    return answer in ("y", "yes")
+
+
+def _check_zip(value):
+    zip_code = helpers._norm_zip(value)
+    if not zip_code or not helpers.is_known_zip(zip_code):
+        raise SystemExit(f"Unknown ZIP or PIN code: {value}")
+    print(f"  {helpers.place_name(zip_code) or zip_code}")
+    return zip_code
+
+
+def _check_category(value):
+    value = value.lower()
+    if value.isdigit() and 1 <= int(value) <= len(CATEGORY_LABELS):
+        return CATEGORY_LABELS[int(value) - 1][0]
+    for key, label in CATEGORY_LABELS:
+        if value in (key, label.lower()):
+            return key
+    raise SystemExit(f"Type a number from 1 to {len(CATEGORY_LABELS)}")
+
+
+def _check_text(name):
+    def check(value):
+        if len(value) > LIMITS[name]:
+            raise SystemExit(f"That's {len(value)} characters; the most is {LIMITS[name]}")
+        if name != "consent":
+            text = {"title": value}
+            if content_filter.blocked_text_field(text, ("title",)):
+                raise SystemExit("The text has words eabu doesn't allow (sexual or adult content)")
+            bad = content_filter.prohibited_item_field(text)
+            if bad:
+                raise SystemExit(content_filter.prohibited_item_message(bad))
+        return value
+    return check
+
+
+def _check_email(value):
+    if not helpers.EMAIL_RE.match(value):
+        raise SystemExit(f"Not an email address: {value}")
+    return value
+
+
+def _ask_description():
+    """Several lines (a pasted post keeps its blank lines), ended by a line with only a full stop."""
+    check = _check_text("description")
+    while True:
+        print(f"\nDescription: paste the post's text (up to {LIMITS['description']} characters).\n"
+              "When you're done (or to skip it), type a full stop (.) on a line of its own and press Enter.")
+        lines = []
+        while (line := input("> ")).strip() != ".":
+            lines.append(line.rstrip())
+        text = "\n".join(lines).strip()
+        if not text:
+            return ""
+        try:
+            check(text)
+        except SystemExit as e:
+            print(f"  {e}. Try again.")
+            continue
+        found = CONTACT_RE.findall(text)
+        if found:
+            print(f"  The text shows contact details: {', '.join(f.strip() for f in found)}")
+            if not _yes("Did the member agree to show them on eabu?"):
+                print("  Paste the text again without them.")
+                continue
+        return text
+
+
+def _check_picture_answer(value):
+    try:
+        return check_pictures([os.path.expanduser(p) for p in shlex.split(value)])
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"Can't read that: {e}")
+
+
+def cmd_new(args):
+    print("Add a post from the Facebook group. Nothing is added until you say yes at the end.\n"
+          "Press Ctrl+C to stop at any time.")
+    if not _yes("Did this member say yes to being shown on eabu?"):
+        print("Ask them first (the announcement or the membership question). Nothing added.")
+        return
+    a = argparse.Namespace()
+    a.consent = _ask('How and when did they agree? e.g. commented YES on the announcement 2026-12-24',
+                     _check_text("consent"), optional=True)
+    a.zip = _ask("ZIP or PIN code of the business", _check_zip, optional=True, blank=f"use {DEFAULT_ZIP}")
+    choices = "\n".join(f"  {n}. {label}" for n, (_, label) in enumerate(CATEGORY_LABELS, 1))
+    a.category = _ask(f"Category (type the number)\n{choices}\n ", _check_category, optional=True,
+                      blank="use Something else")
+    a.business = _ask("Business name", _check_text("business"), optional=True)
+    a.title = _ask("Title, e.g. Home-cooked Indian meals", _check_text("title"), optional=True,
+                   blank="use the first line of the description")
+    a.description = _ask_description()
+    a.facebook_url = _ask("Link to the Facebook post", lambda v: _https(v, "The link"), optional=True)
+    a.website = _ask("Their website", lambda v: _https(v, "The website"), optional=True)
+    a.contact_email = _ask("Email to SHOW in the app, only if they agreed to it", _check_email, optional=True)
+    a.claim_email = _ask("Email they'd sign up with, so they can claim the card at once (never shown)",
+                         _check_email, optional=True)
+    pictures = _ask("Pictures: drag up to 4 JPEG files into this window, then press Enter",
+                    _check_picture_answer, optional=True) or []
+    a.pictures = pictures
+    item = build_item(a, 0)
+    print("\n--- Preview ---")
+    _preview(item, pictures)
+    for key, label in (("facebookUrl", "Facebook"), ("website", "website"), ("contactEmail", "email shown")):
+        if item.get(key):
+            print(f"  {label}: {item[key]}")
+    if not _yes("Add this card to eabu?"):
+        print("Nothing added.")
+        return
+    _save(item, pictures)
+
+
+def cmd_menu(args):
+    actions = (("Add a post", cmd_new), ("List the cards", cmd_list), ("See claims waiting", cmd_claims),
+               ("Approve a claim", cmd_approve), ("Reject a claim", cmd_reject),
+               ("Keep a card another 60 days", cmd_refresh), ("Remove a card", cmd_remove))
+    print("From our community")
+    for n, (label, _) in enumerate(actions, 1):
+        print(f"  {n}. {label}")
+
+    def check(value):
+        if value.isdigit() and 1 <= int(value) <= len(actions):
+            return actions[int(value) - 1]
+        raise SystemExit(f"Type a number from 1 to {len(actions)}")
+
+    label, fn = _ask("What do you want to do? (type the number)", check)
+    if fn is cmd_new:
+        return fn(args)
+    if fn in (cmd_list, cmd_claims):
+        return fn(argparse.Namespace(all=False))
+    cmd_list(argparse.Namespace(all=True))
+
+    def number(value):
+        if not value.isdigit():
+            raise SystemExit("The ID is a number")
+        return int(value)
+
+    a = argparse.Namespace(zip=_ask("The card's ZIP or PIN code (first column)", _check_zip),
+                           id=_ask("The card's ID (second column)", number), yes=True)
+    _get(a.zip, a.id)
+    if not _yes(f"{label}: are you sure?"):
+        print("Nothing changed.")
+        return
+    fn(a)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd")
+    p.set_defaults(fn=cmd_menu)
+    sub.add_parser("new").set_defaults(fn=cmd_new)
     a = sub.add_parser("add")
-    a.add_argument("--zip", required=True)
-    a.add_argument("--category", required=True, choices=CATEGORIES)
-    a.add_argument("--business", required=True)
-    a.add_argument("--title", required=True)
-    a.add_argument("--description", required=True)
-    a.add_argument("--consent", required=True, help="how and when the member agreed")
+    a.add_argument("--zip")
+    a.add_argument("--category", choices=CATEGORIES)
+    a.add_argument("--business")
+    a.add_argument("--title")
+    a.add_argument("--description")
+    a.add_argument("--consent", help="how and when the member agreed")
     a.add_argument("--facebook-url")
     a.add_argument("--website")
     a.add_argument("--contact-email")
@@ -285,6 +481,13 @@ def main(argv=None):
         c.add_argument("--yes", action="store_true")
         c.set_defaults(fn=fn)
     args = p.parse_args(argv)
+    if args.fn in (cmd_menu, cmd_new):
+        import readline  # noqa: F401  (long pasted lines: without it macOS cuts them at 1024 characters)
+        try:
+            args.fn(args)
+        except (KeyboardInterrupt, EOFError):
+            print("\nStopped.")
+        return
     args.fn(args)
 
 

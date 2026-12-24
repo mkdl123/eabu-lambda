@@ -229,7 +229,7 @@ def test_script_checks_what_it_adds():
     item = s.build_item(_args(claim_email="Asha@X.com", facebook_url="https://www.facebook.com/groups/1/posts/2"), 101)
     assert item["claimEmailHash"] == helpers.email_hash("asha@x.com") and "claimEmail" not in item
     assert item["status"] == "active" and item["expiresAt"] > item["ID"]
-    for bad in (dict(zip="00000"), dict(consent=" "), dict(facebook_url="http://x.com"), dict(contact_email="nope"),
+    for bad in (dict(zip="00000"), dict(facebook_url="http://x.com"), dict(contact_email="nope"),
                 dict(description="selling a handgun")):
         with pytest.raises(SystemExit):
             s.build_item(_args(**bad), 101)
@@ -256,3 +256,70 @@ def test_script_add_approve_reject_remove(capsys):
     assert t.get_item(Key={"zipcode": ZIP, "ID": 101})["Item"]["status"] == "claimed"
     s.cmd_remove(Namespace(zip=ZIP, id=101, yes=True))
     assert "Item" not in t.get_item(Key={"zipcode": ZIP, "ID": 101})
+
+
+def _answers(monkeypatch, *answers):
+    left = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(left))
+    return left
+
+
+NEW_ANSWERS = ("y", "commented YES 2026-12-24", "00000", ZIP, "9", "1", "Asha's Kitchen", "Meals",
+               "Fresh tiffin. Call 610-555-1234", ".", "n",          # contact details not agreed: asked again
+               "Fresh tiffin", "", "Order a day ahead", ".",
+               "http://x.com", "https://www.facebook.com/groups/1/posts/2", "", "", "asha@x.com", "")
+
+
+@mock_aws
+def test_interactive_new_asks_again_and_adds(monkeypatch, capsys):
+    t = make_table()
+    s = _script()
+    left = _answers(monkeypatch, *NEW_ANSWERS, "y")
+    s.main(["new"])
+    assert next(left, None) is None
+    row = t.get_item(Key={"zipcode": ZIP, "ID": 101})["Item"]
+    assert row["description"] == "Fresh tiffin\n\nOrder a day ahead" and row["category"] == "eat"
+    assert row["facebookUrl"].startswith("https://") and "contactEmail" not in row and "website" not in row
+    assert row["claimEmailHash"] == helpers.email_hash("asha@x.com")
+    out = capsys.readouterr().out
+    assert "Unknown ZIP" in out and "610-555-1234" in out
+
+
+@mock_aws
+def test_interactive_no_adds_nothing_and_menu_removes(monkeypatch):
+    t = make_table()
+    s = _script()
+    _answers(monkeypatch, *NEW_ANSWERS, "n")
+    s.main(["new"])
+    _answers(monkeypatch, "n")               # the member hasn't agreed
+    s.main(["new"])
+    assert "Item" not in t.get_item(Key={"zipcode": ZIP, "ID": 101})
+    card(t, 101)
+    _answers(monkeypatch, "7", ZIP, "101", "n")
+    s.main([])
+    assert "Item" in t.get_item(Key={"zipcode": ZIP, "ID": 101})
+    _answers(monkeypatch, "7", ZIP, "101", "y")
+    s.main([])
+    assert "Item" not in t.get_item(Key={"zipcode": ZIP, "ID": 101})
+
+
+def test_every_detail_is_optional_but_not_all_at_once():
+    s = _script()
+    none = dict(zip=None, category=None, business=None, title=None, description=None, consent=None)
+    item = s.build_item(_args(**{**none, "description": "Fresh tiffin\nDaily"}), 101)
+    assert (item["zipcode"], item["category"], item["title"]) == (s.DEFAULT_ZIP, "other", "Fresh tiffin")
+    assert item["businessName"] == "" and item["consent"] == s.NO_CONSENT_NOTE
+    assert s.build_item(_args(**{**none, "business": "Asha's"}), 101)["title"] == "Asha's"
+    assert s.build_item(_args(**{**none, "pictures": ["a.jpg"]}), 101)["title"] == "Local business"
+    with pytest.raises(SystemExit):
+        s.build_item(_args(**none), 101)
+
+
+@mock_aws
+def test_interactive_enter_skips_everything_but_the_business(monkeypatch):
+    t = make_table()
+    s = _script()
+    _answers(monkeypatch, "y", "", "", "", "Asha's Kitchen", "", ".", "", "", "", "", "", "y")
+    s.main(["new"])
+    row = t.get_item(Key={"zipcode": s.DEFAULT_ZIP, "ID": 101})["Item"]
+    assert row["title"] == "Asha's Kitchen" and row["category"] == "other"
