@@ -335,3 +335,89 @@ def test_not_asked_yet_is_posted_and_marked_in_the_list(monkeypatch, capsys):
     assert row["status"] == "active" and row["consent"] == s.NOT_ASKED
     s.main(["list"])
     assert "** not asked yet" in capsys.readouterr().out
+
+
+# community.py bulk
+
+HEADERS = "Said yes?,ZIP,Category,Business name,Title,Description,Photos\n"
+
+
+def _bulk(monkeypatch, tmp_path, *rows):
+    s = _script()
+    monkeypatch.setattr(s.content_filter, "picture_block_reason", lambda data: "nudity" if data == b"bad" else None)
+    photos = tmp_path / "photos"
+    (photos / "ravi").mkdir(parents=True)
+    for name, data in (("asha1.jpg", b"one"), ("asha2.JPG", b"two"), ("bad.jpg", b"bad"),
+                       ("ravi/b.jpg", b"b"), ("ravi/a.jpg", b"a")):
+        (photos / name).write_bytes(data)
+    sheet = tmp_path / "cards.csv"
+    sheet.write_text(HEADERS + "\n".join(rows) + "\n", encoding="utf-8")
+    return s, str(sheet)
+
+
+@mock_aws
+def test_bulk_adds_good_rows_with_photos_and_reports_the_rest(monkeypatch, tmp_path, capsys):
+    t = make_table()
+    s, sheet = _bulk(monkeypatch, tmp_path,
+                     'y,19060,Food,Asha,Meals,Fresh tiffin,"asha1.jpg, ASHA2"',
+                     ",8002,household,Ravi,Painting,Call 610-555-1234,ravi",
+                     "no,19060,Food,Nope,,,",
+                     "y,19060,Food,Missing,,,gone.jpg",
+                     "y,19060,Food,Rude,,,bad.jpg",
+                     "y,00000,Food,Nowhere,,,",
+                     "y,19060,Food,asha,Meals,Fresh  tiffin,")
+    _answers(monkeypatch, "n")
+    s.main(["bulk", sheet])
+    assert "Item" not in t.get_item(Key={"zipcode": ZIP, "ID": 101})
+    assert not (tmp_path / "cards.posted.csv").exists()
+    capsys.readouterr()
+
+    s.main(["bulk", sheet, "--yes"])
+    out = capsys.readouterr().out
+    assert "2 to add, 2 skipped, 3 not OK" in out
+    assert "gone.jpg" in out and "nudity" in out and "same as row 2" in out and "610-555-1234" in out
+    asha = t.get_item(Key={"zipcode": ZIP, "ID": 101})["Item"]
+    ravi = t.get_item(Key={"zipcode": "08002", "ID": 102})["Item"]
+    assert asha["category"] == "eat" and asha["consent"] == "yes, in cards.csv" and "picture2" in asha
+    assert ravi["category"] == "live" and ravi["consent"] == s.NOT_ASKED
+    s3 = boto3.client("s3", region_name="us-east-1")
+    body = [s3.get_object(Bucket=s.BUCKET, Key=helpers.listing_picture_key("community", 102, n))["Body"].read()
+            for n in ("1", "2")]
+    assert body == [b"a", b"b"]
+
+
+@mock_aws
+def test_bulk_again_adds_nothing_even_after_a_take_down(monkeypatch, tmp_path, capsys):
+    t = make_table()
+    s, sheet = _bulk(monkeypatch, tmp_path, "y,19060,Food,Asha,Meals,Fresh tiffin,")
+    s.main(["bulk", sheet, "--yes"])
+    s.main(["bulk", sheet, "--yes"])
+    s.cmd_remove(Namespace(zip=ZIP, id=101, yes=True))
+    s.main(["bulk", sheet, "--yes"])
+    assert capsys.readouterr().out.count("0 to add, 1 skipped") == 2
+    assert [int(i["ID"]) for i in t.scan()["Items"]] == [100]
+
+
+@mock_aws
+def test_bulk_warns_when_an_area_has_more_cards_than_the_app_shows(monkeypatch, tmp_path, capsys):
+    t = make_table()
+    for n in range(50):
+        card(t, 200 + n)
+    s, sheet = _bulk(monkeypatch, tmp_path, "y,19014,Food,Asha,Meals,Fresh tiffin,")
+    s.main(["bulk", sheet, "--yes"])
+    assert "51 cards would be near 19014" in capsys.readouterr().out
+    assert s.FEED_MAX_CARDS == fn().MAX_CARDS
+
+
+def test_template_reads_back_and_is_never_overwritten(monkeypatch, tmp_path):
+    s = _script()
+    monkeypatch.setattr(s, "BULK_DIR", str(tmp_path / "community"))
+    s.main(["template"])
+    path = str(tmp_path / "community" / "cards.xlsx")
+    assert s.community_sheet.read(path) == ([], False)
+    with pytest.raises(SystemExit):
+        s.main(["template"])
+    odd = tmp_path / "odd.csv"
+    odd.write_text("ZIP,Phone\n19060,1\n")
+    with pytest.raises(SystemExit, match="Phone"):
+        s.community_sheet.read(str(odd))

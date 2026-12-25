@@ -248,3 +248,6 @@ samconfig.toml
 
 # seller-recruitment lists (other businesses contact details)
 recruit/
+
+# community.py bulk spreadsheets and photos (members' details)
+/community/
