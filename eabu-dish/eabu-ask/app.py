@@ -93,8 +93,9 @@ APP_HELP = """About the eabu app (use only these facts for app questions):
   and "Something else" (any other item or service).
 - Explore is the start screen: category tiles (Food, Household, Move, Lifestyle) open chips that search the
   map; Sales lists local sales this week; Top rated shows the best-reviewed places nearby (Customise picks
-  the topics and 3 or 4 stars); My lifestyle holds places saved with the heart button; Buy and Sell at the
-  bottom.
+  the topics and 3 or 4 stars); My lifestyle holds places saved with the heart button.
+- The ☰ menu at the top left of Explore has Buy, Sell and Advertise and, once signed in, All My Asks,
+  All My Services, My Ad, Profile Picture, Blocked Users, Change area, Invite Friends, Sign Out and Delete Account.
 - Search (the bar at the top) finds eabu posts and places near the user; with no match it can open Apple Maps
   or Google Maps.
 - Buy mode: Home lists sellers' posts within about 25 miles (50 km in India), with List and Map views. Tap a
@@ -107,8 +108,7 @@ APP_HELP = """About the eabu app (use only these facts for app questions):
 - The area is set by ZIP code (US) or PIN code (India): Change or Use my location at the top of Explore.
 - Discovered cards ("Top rated", events, sales) come from a weekly web search of well-reviewed local places,
   not from eabu users.
-- Before signing in, Buy, Sell and Advertise are in the ☰ menu at the top left of Explore.
-- Ads: Advertise on Home, or My Ad in the menu. Advertising is free: an ad is shown across the whole country
+- Ads: Advertise or My Ad in the ☰ menu. Advertising is free: an ad is shown across the whole country
   one at a time per account. There is no charge, now or later. It is renewed every 3 months, also free, with
   Renew for free in My Ad; an email reminds the advertiser 5 days before.
   My Ad shows how many views and taps it got.
