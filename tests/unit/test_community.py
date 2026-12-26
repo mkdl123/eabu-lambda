@@ -421,3 +421,50 @@ def test_template_reads_back_and_is_never_overwritten(monkeypatch, tmp_path):
     odd.write_text("ZIP,Phone\n19060,1\n")
     with pytest.raises(SystemExit, match="Phone"):
         s.community_sheet.read(str(odd))
+
+
+# Several ZIPs: one card per area
+
+def test_area_zips_drops_repeats_and_near_ones(capsys):
+    s = _script()
+    assert s.area_zips("") == ["19060"]
+    assert s.area_zips("19060, 29063;19060\n560 001") == ["19060", "29063", "560001"]
+    assert s.area_zips("19060,19707") == ["19060"]
+    assert "19707 left out" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="Unknown ZIP or PIN code: 00000"):
+        s.area_zips("19060, 00000")
+
+
+@mock_aws
+def test_bulk_adds_a_card_per_area_once(monkeypatch, tmp_path, capsys):
+    table = make_table()
+    s, sheet = _bulk(monkeypatch, tmp_path, 'y,"19060, 29063",Food,Asha,Meals,Fresh tiffin,',
+                     'y,"19060, 00000",Food,Bob,Bread,Fresh bread,')
+    s.main(["bulk", sheet, "--yes"])
+    cards = [i for i in table.scan()["Items"] if i["zipcode"] != "11111"]
+    assert sorted(c["zipcode"] for c in cards) == ["19060", "29063"]
+    assert len({c["ID"] for c in cards}) == 2
+    assert "Unknown ZIP or PIN code: 00000" in capsys.readouterr().out
+    s.main(["bulk", sheet, "--yes"])
+    assert len(table.scan()["Items"]) == 3
+
+
+@mock_aws
+def test_removing_one_area_names_the_other(monkeypatch, tmp_path, capsys):
+    table = make_table()
+    s, sheet = _bulk(monkeypatch, tmp_path, 'y,"19060, 29063",Food,Asha,Meals,Fresh tiffin,')
+    s.main(["bulk", sheet, "--yes"])
+    first = next(i for i in table.scan()["Items"] if i["zipcode"] == "19060")
+    capsys.readouterr()
+    s.main(["remove", "19060", str(first["ID"]), "--yes"])
+    out = capsys.readouterr().out
+    assert "still in the app here too" in out and "29063" in out
+
+
+@mock_aws
+def test_interactive_new_takes_several_zips(monkeypatch):
+    table = make_table()
+    s = _script()
+    _answers(monkeypatch, "", "19060, 29063", "", "Asha's Kitchen", "", ".", "", "", "", "", "", "y")
+    s.main(["new"])
+    assert sorted(i["zipcode"] for i in table.scan()["Items"]) == ["11111", "19060", "29063"]

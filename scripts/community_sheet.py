@@ -33,6 +33,7 @@ HELP = (
     "",
     "Said yes?: y, or how and when they agreed. n = the row is skipped. Blank = not asked yet (posted and marked).",
     "ZIP: the business's own ZIP or PIN code. The card shows within 25 miles of it (50 km in India). Blank = 19060.",
+    "     More than one area: 19060, 29063 (a card is added in each; codes close together need only one).",
     "Category: Food, Household, Transport, Lifestyle or Something else. Blank = Something else.",
     "Title: up to 100 characters. Blank = the description's first line, or the business name.",
     "Description: up to 2000 characters. Alt+Enter (Option+Enter on a Mac) starts a new line inside the cell.",

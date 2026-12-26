@@ -26,6 +26,8 @@ group; don't use a tool to read Facebook (its terms forbid it). Nothing changes 
                                              # them claim the card at once
         [--pictures a.jpg b.jpg]             # up to 4 JPEGs, checked by Rekognition like app uploads
         --yes
+                                         # --zip "19060, 29063" adds a card in each area (also in
+                                         # the spreadsheet's ZIP column); ones close together become one
     python3 scripts/community.py list [--all]          # cards (active only unless --all)
     python3 scripts/community.py claims                # claims waiting for you
     python3 scripts/community.py approve <zip> <ID> --yes
@@ -74,6 +76,7 @@ MAX_PICTURE_BYTES = 5 * 1024 * 1024  # Rekognition's limit for image bytes
 DEFAULT_ZIP = "19060"  # used when no ZIP is given: a card needs one to be shown near anyone
 NO_CONSENT_NOTE = "not recorded"
 NOT_ASKED = "not asked yet"  # posted before asking the member: `list` marks these
+MAX_ZIPS = 10  # areas one post can be added to at once
 LIMITS = {"business": 80, "title": 100, "description": 2000, "consent": 300}
 
 
@@ -96,6 +99,32 @@ def _https(url, what):
     if parsed.scheme != "https" or not parsed.netloc:
         raise SystemExit(f"{what} must be an https:// link")
     return url
+
+
+def area_zips(value):
+    """The ZIPs/PINs a post goes to, from "19060, 29063" (blank = DEFAULT_ZIP): one card is made for each.
+    One that's near an earlier one is left out, since the first card already shows there."""
+    kept = []
+    for part in [p.strip() for p in re.split(r"[,;\n]", str(value or "")) if p.strip()] or [DEFAULT_ZIP]:
+        zip_code = helpers._norm_zip(part)
+        if not zip_code or not helpers.is_known_zip(zip_code):
+            raise SystemExit(f"Unknown ZIP or PIN code: {part}")
+        if zip_code in kept:
+            continue
+        near = helpers.within_miles(zip_code, [{"zipcode": z} for z in kept])
+        if near:
+            print(f"  Note: {zip_code} left out, the card in {near[0]['zipcode']} already shows there "
+                  f"({near[0]['distanceMiles']:g} miles away)")
+            continue
+        kept.append(zip_code)
+    if len(kept) > MAX_ZIPS:
+        raise SystemExit(f"{len(kept)} ZIP codes; the most is {MAX_ZIPS}")
+    return kept
+
+
+def build_items(args):
+    """build_item for each of args.zip's areas."""
+    return [build_item(argparse.Namespace(**{**vars(args), "zip": z}), 0) for z in area_zips(args.zip)]
 
 
 def build_item(args, item_id, now=None):
@@ -168,13 +197,15 @@ def check_pictures(paths):
 
 
 def cmd_add(args):
-    item = build_item(args, 0)
+    items = build_items(args)
     pictures = check_pictures(args.pictures or [])
-    _preview(item, pictures)
+    for item in items:
+        _preview(item, pictures)
     if not args.yes:
         print("Nothing added. Add --yes to add it.")
         return
-    _save(item, pictures)
+    for item in items:
+        _save(item, pictures)
 
 
 def _preview(item, pictures):
@@ -252,6 +283,17 @@ def _get(zip_code, item_id):
     return item
 
 
+def _note_copies(item):
+    """Lists the same post's cards in other areas: each is its own card, so each needs the same done."""
+    def text(c):
+        return [str(c.get(k) or "") for k in ("businessName", "title", "description")]
+    copies = [c for c in _cards() if text(c) == text(item) and (c["zipcode"], c["ID"]) != (item["zipcode"], item["ID"])]
+    if copies:
+        print("The same post is still in the app here too:")
+        for c in copies:
+            print(_line(c))
+
+
 def _delete_pictures(item):
     keys = [{"Key": helpers.listing_picture_key("community", item["ID"], s)} for s in helpers.PICTURE_SLOTS]
     _s3().delete_objects(Bucket=BUCKET, Delete={"Objects": keys, "Quiet": True})
@@ -270,6 +312,7 @@ def cmd_approve(args):
                          ExpressionAttributeValues={":c": "claimed", ":a": "approved"})
     _delete_pictures(item)
     print(f"Approved: the card is {item['claimUserId']}'s; it's out of the app.")
+    _note_copies(item)
 
 
 def cmd_reject(args):
@@ -304,6 +347,7 @@ def cmd_remove(args):
     _delete_pictures(item)
     _table().delete_item(Key={"zipcode": item["zipcode"], "ID": item["ID"]})
     print("Removed.")
+    _note_copies(item)
 
 
 # Interactive: `new` asks for each detail, no command at all shows a menu.
@@ -342,6 +386,13 @@ def _check_zip(value):
         raise SystemExit(f"Unknown ZIP or PIN code: {value}")
     print(f"  {helpers.place_name(zip_code) or zip_code}")
     return zip_code
+
+
+def _check_zips(value):
+    zips = area_zips(value)
+    for z in zips:
+        print(f"  {helpers.place_name(z) or z}")
+    return ", ".join(zips)
 
 
 def _check_category(value):
@@ -421,7 +472,7 @@ def cmd_new(args):
     if agreed:
         a.consent = _ask('How and when did they agree? e.g. commented YES on the announcement 2026-12-24',
                          _check_text("consent"), optional=True)
-    a.zip = _ask("ZIP or PIN code of the business", _check_zip, optional=True, blank=f"use {DEFAULT_ZIP}")
+    a.zip = _ask("ZIP or PIN code of the business (more than one area: 19060, 29063)", _check_zips, optional=True, blank=f"use {DEFAULT_ZIP}")
     choices = "\n".join(f"  {n}. {label}" for n, (_, label) in enumerate(CATEGORY_LABELS, 1))
     a.category = _ask(f"Category (type the number)\n{choices}\n ", _check_category, optional=True,
                       blank="use Something else")
@@ -437,16 +488,19 @@ def cmd_new(args):
     pictures = _ask("Pictures: drag up to 4 JPEG files into this window, then press Enter",
                     _check_picture_answer, optional=True) or []
     a.pictures = pictures
-    item = build_item(a, 0)
+    items = build_items(a)
+    item = items[0]
     print("\n--- Preview ---")
-    _preview(item, pictures)
+    for i in items:
+        _preview(i, pictures)
     for key, label in (("facebookUrl", "Facebook"), ("website", "website"), ("contactEmail", "email shown")):
         if item.get(key):
             print(f"  {label}: {item[key]}")
-    if not _yes("Add this card to eabu?"):
+    if not _yes("Add this card to eabu?" if len(items) == 1 else f"Add these {len(items)} cards to eabu?"):
         print("Nothing added.")
         return
-    _save(item, pictures)
+    for i in items:
+        _save(i, pictures)
 
 
 # Bulk: one card per spreadsheet row.
@@ -531,18 +585,20 @@ def _row_pictures(cell, folder):
 
 def _row_args(row, sheet_name):
     """add's arguments from a spreadsheet row."""
-    zip_code = row["zip"]
-    if re.fullmatch(r"\d+\.0+", zip_code):
-        zip_code = zip_code.split(".")[0]
-    if re.fullmatch(r"\d{3,4}", zip_code):  # Excel drops a ZIP's leading zeros (08002)
-        zip_code = zip_code.zfill(5)
+    zips = []
+    for zip_code in (z.strip() for z in re.split(r"[,;\n]", row["zip"])):
+        if re.fullmatch(r"\d+\.0+", zip_code):
+            zip_code = zip_code.split(".")[0]
+        if re.fullmatch(r"\d{3,4}", zip_code):  # Excel drops a ZIP's leading zeros (08002)
+            zip_code = zip_code.zfill(5)
+        zips.append(zip_code)
     agreed = row["agreed"]
     if not agreed:
         agreed = NOT_ASKED
     elif agreed.lower() in ("y", "yes"):
         agreed = f"yes, in {sheet_name}"[:LIMITS["consent"]]
     return argparse.Namespace(
-        zip=zip_code, category=_check_category(row["category"]) if row["category"] else "", consent=agreed,
+        zip=", ".join(zips), category=_check_category(row["category"]) if row["category"] else "", consent=agreed,
         pictures=row["photos"], **{k: row[k] for k in ("business", "title", "description", "facebook_url", "website",
                                                        "contact_email", "claim_email")})
 
@@ -576,21 +632,27 @@ def cmd_bulk(args):
             skipped += 1
             continue
         try:
-            item = build_item(_row_args(row, os.path.basename(path)), 0)
-            key = _card_key(item)
-            if key in seen:
-                print(f"\nRow {number}: skipped, {seen[key]} ({item['businessName'] or item['title']})")
-                skipped += 1
+            new = []
+            for item in build_items(_row_args(row, os.path.basename(path))):
+                key = _card_key(item)
+                if key in seen:
+                    print(f"\nRow {number}: skipped, {seen[key]} "
+                          f"({item['businessName'] or item['title']}, {item['zipcode']})")
+                    skipped += 1
+                else:
+                    new.append((key, item))
+            if not new:
                 continue
             pictures = _row_pictures(row["photos"], os.path.dirname(path))
         except SystemExit as e:
             print(f"\nRow {number}: NOT OK - {e}")
             wrong += 1
             continue
-        seen[key] = f"same as row {number}"
-        ready.append((number, key, item, pictures))
-        print(f"\nRow {number}: ", end="")
-        _preview(item, pictures)
+        for key, item in new:
+            seen[key] = f"same as row {number}"
+            ready.append((number, key, item, pictures))
+            print(f"\nRow {number}: ", end="")
+            _preview(item, pictures)
         if not row["zip"]:
             print(f"  Note: no ZIP, so it goes to {DEFAULT_ZIP}")
         found = CONTACT_RE.findall(f"{item['title']}\n{item['description']}")
