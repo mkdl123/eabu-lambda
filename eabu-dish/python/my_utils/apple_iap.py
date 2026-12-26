@@ -23,7 +23,10 @@ _TOKEN_NAMESPACE = uuid.UUID("6f1c9a52-4d8e-4b7a-9f3e-2c5d8a1b7e40")
 PAID_STATUS = "active"        # the status the public ad list shows
 AWAITING_STATUS = "awaiting_payment"
 EXPIRED_STATUS = "expired"
-FREE_AD_DAYS = 90             # an owner's first ad runs free for 3 months, like one paid period
+FREE_AD_DAYS = 90             # a free ad runs for 3 months, like one paid period
+# Since 2026-12-26 every ad is free, one at a time per owner. False brings back the old rule:
+# the first ad free, later ones through the App Store subscription.
+ADS_FREE = True
 
 
 def first_ad_free(owner_ads):
@@ -56,6 +59,11 @@ def mark_free_ad_used(writer, user_id, email=None):
     now = datetime.now(timezone.utc).isoformat()
     for k in free_ad_marker_keys(user_id, email):
         writer.put_item(Item={**k, "freeAdUsed": True, "markedAt": now})
+
+
+def next_ad_free(table, owner_ads, user_id, email=None):
+    """True if this owner's next ad costs nothing."""
+    return ADS_FREE or (first_ad_free(owner_ads) and not free_ad_used_before(table, user_id, email))
 
 
 class PurchaseError(ValueError):

@@ -71,8 +71,8 @@ def _my_ad(event):
     if mine:
         helpers.attach_picture_urls([mine], helpers.AD_PICTURE_CATEGORY)
     return _ok({"ad": mine,
-                "firstAdFree": apple_iap.first_ad_free(ads) and not apple_iap.free_ad_used_before(
-                    table, user_id, helpers.get_caller_email(event)),
+                # The app's name for "the next ad is free"; always true while ADS_FREE.
+                "firstAdFree": apple_iap.next_ad_free(table, ads, user_id, helpers.get_caller_email(event)),
                 "productId": apple_iap.product_id(),
                 "appAccountToken": apple_iap.account_token(user_id)})
 

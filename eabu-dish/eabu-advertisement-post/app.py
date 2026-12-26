@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from datetime import datetime, timezone
 from my_utils import helpers
 from my_utils.apple_iap import account_token as _account_token, AWAITING_STATUS as AWAITING_PAYMENT, PAID_STATUS as AD_LIVE
-from my_utils.apple_iap import first_ad_free, free_ad_used_before, mark_free_ad_used, FREE_AD_DAYS
+from my_utils.apple_iap import next_ad_free, mark_free_ad_used, FREE_AD_DAYS
 import boto3
 from boto3.dynamodb.conditions import Attr
 from botocore.exceptions import BotoCoreError, ClientError
@@ -94,7 +94,7 @@ def lambda_handler(event, context):
 
     caller = helpers.get_caller_id(event)
     paid = payload.get("paid") is True
-    free_first = False
+    free_ad = False
     if paid:
         # A paid ad is tied to its owner, so the purchase can be matched to it.
         if caller is None:
@@ -102,9 +102,7 @@ def lambda_handler(event, context):
         email = helpers.get_caller_email(event)
         try:
             mine = _paid_ads_of(caller)
-            # Free only if this account never had a live ad, nor did a deleted one with
-            # the same User Id or email.
-            free_first = first_ad_free(mine) and not free_ad_used_before(table, caller, email)
+            free_ad = next_ad_free(table, mine, caller, email)
         except (BotoCoreError, ClientError):
             logger.exception("Failed to look up the caller's paid ads")
             return helpers._response(500, {"msg": "Failed to create record"})
@@ -134,15 +132,15 @@ def lambda_handler(event, context):
     if paid:
         # Shown everywhere once Apple confirms payment (eabu-ad-purchase); until then hidden.
         item.update(status=AWAITING_PAYMENT, paid=True, scope="national")
-        if free_first:
-            # The owner's first ad is free: live nationwide at once for FREE_AD_DAYS, no purchase.
+        if free_ad:
+            # Free: live nationwide at once for FREE_AD_DAYS, no purchase.
             now = int(datetime.now(timezone.utc).timestamp())
             item.update(status=AD_LIVE, freeAd=True, autoRenew=False,
                         paidThrough=now + FREE_AD_DAYS * 86400,
                         activatedAt=datetime.now(timezone.utc).isoformat())
 
     try:
-        if free_first:
+        if free_ad:
             mark_free_ad_used(table, caller, email)
         table.put_item(Item=item)
         if paid:
@@ -155,10 +153,10 @@ def lambda_handler(event, context):
         return helpers._response(500,
                                  {"msg": "Failed to create record"})
 
-    if free_first:
-        logger.info("Free first ad %s live until %s", item["ID"], item["paidThrough"])
+    if free_ad:
+        logger.info("Free ad %s live until %s", item["ID"], item["paidThrough"])
         return helpers._response(200, {
-            "message": "Your first ad is free and live now", "ID": item["ID"],
+            "message": "Your ad is free and live now", "ID": item["ID"],
             "zipcode": item["zipcode"], "status": AD_LIVE, "free": True,
             "paidThrough": item["paidThrough"]})
     if paid:

@@ -107,8 +107,8 @@ APP_HELP = """About the eabu app (use only these facts for app questions):
 - The area is set by ZIP code (US) or PIN code (India): Change or Use my location at the top of Explore.
 - Discovered cards ("Top rated", events, sales) come from a weekly web search of well-reviewed local places,
   not from eabu users.
-- Ads: My Ad in the menu. A business's first ad is free for 3 months; after that a paid ad is $9.99 for
-  3 months through the App Store and is shown across the whole country.
+- Ads: Advertise on Home, or My Ad in the menu. Advertising is free: an ad is shown across the whole country
+  for 3 months, one ad at a time per account, and when it ends the business can post another one free.
 - Safety: every post, request, offer, ad and profile has a "..." button to Report or Block. Blocked users are
   listed under Blocked Users in the menu.
 - The menu also has My Profile, Profile Picture, Invite friends and Sign out; Delete Account is in the menu

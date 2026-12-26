@@ -33,6 +33,8 @@ def body(res):
 def enforce(monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "enforce")
     monkeypatch.setenv("AUTH_USER_ID_CLAIM", "sub")
+    # The purchase path is kept behind ADS_FREE; the tests below cover it unless they say otherwise.
+    monkeypatch.setattr(apple_iap, "ADS_FREE", False)
 
 
 def make_ad_table():
@@ -152,6 +154,34 @@ def test_first_ad_is_free_and_live_nationwide(monkeypatch):
     # The daily job sends no renewal email for it and hides it after it ends.
     assert load("eabu-ad-reminder").lambda_handler({}, None, now=NOW)["reminded"] == 0
     assert load("eabu-ad-reminder").lambda_handler({}, None, now=NOW + 2 * DAY)["hidden"] == 1
+
+
+@mock_aws
+def test_every_ad_is_free(monkeypatch):
+    monkeypatch.setattr(apple_iap, "ADS_FREE", True)
+    table = make_ad_table()
+    mine = lambda: body(load("eabu-ad-purchase").lambda_handler(
+        as_user({"httpMethod": "GET", "pathParameters": {"userId": "eve"}}, "eve"), None))
+    apple_iap.mark_free_ad_used(table, "eve")
+    ad = body(create_paid_ad("eve"))  # she had a free ad before
+    assert ad["free"] is True and ad["status"] == "active" and "productId" not in ad
+    assert public_ads("94103")["Count"] == 1
+    assert mine()["firstAdFree"] is True
+    assert create_paid_ad("eve")["statusCode"] == 409, "one ad at a time"
+
+    table.update_item(Key={"zipcode": "19060", "ID": ad["ID"]}, UpdateExpression="SET paidThrough = :p",
+                      ExpressionAttributeValues={":p": NOW - DAY})
+    again = body(create_paid_ad("eve"))
+    assert again["free"] is True and again["status"] == "active", "the next one is free too"
+    assert load("eabu-ad-reminder").lambda_handler({}, None, now=NOW + 88 * DAY)["reminded"] == 0
+
+
+def test_ads_are_free_by_default():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fresh_apple_iap", apple_iap.__file__)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    assert fresh.ADS_FREE is True
 
 
 @mock_aws
