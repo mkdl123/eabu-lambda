@@ -108,7 +108,8 @@ APP_HELP = """About the eabu app (use only these facts for app questions):
 - Discovered cards ("Top rated", events, sales) come from a weekly web search of well-reviewed local places,
   not from eabu users.
 - Ads: Advertise on Home, or My Ad in the menu. Advertising is free: an ad is shown across the whole country
-  for 3 months, one ad at a time per account, and when it ends the business can post another one free.
+  one at a time per account. There is no charge, now or later. It is renewed every 3 months, also free, with
+  Renew for free in My Ad; an email reminds the advertiser 5 days before.
   My Ad shows how many views and taps it got.
 - Safety: every post, request, offer, ad and profile has a "..." button to Report or Block. Blocked users are
   listed under Blocked Users in the menu.

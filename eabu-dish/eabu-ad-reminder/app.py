@@ -1,5 +1,7 @@
-"""Daily job for paid ads (EventBridge schedule, no API route).
+"""Daily job for ads (EventBridge schedule, no API route).
 
+0. While ads are free: emails each advertiser once, 5 days before their ad ends, how to renew it
+   for free in My Ad.
 1. Emails each advertiser whose subscription will renew within the next 5 days,
    once per billing period, so they hear about the next $9.99 charge 5 days ahead.
 2. Hides paid ads whose paid period ended more than a day ago, in case Apple's
@@ -16,6 +18,7 @@ import boto3
 from boto3.dynamodb.conditions import Attr
 from botocore.exceptions import BotoCoreError, ClientError
 
+from my_utils import apple_iap
 from my_utils.apple_iap import PAID_STATUS, EXPIRED_STATUS
 
 logger = logging.getLogger(__name__)
@@ -30,6 +33,7 @@ REMIND_DAYS = int(os.environ.get("REMIND_DAYS", "5"))
 SENDER = f"Eabu <{os.environ.get('SENDER_EMAIL', 'eabu@eabu.net')}>"
 PRICE = os.environ.get("AD_PRICE_TEXT", "$9.99")
 MANAGE_URL = "https://apps.apple.com/account/subscriptions"
+CONTACT = "contact@eabu.net"
 
 
 def _live_paid_ads():
@@ -58,6 +62,26 @@ def _email(ad, renews_on):
                  "Body": {"Text": {"Data": text}}})
 
 
+def _free_email(ad, ends_on):
+    title = str(ad.get("title") or "your ad")[:120]
+    views, taps = int(ad.get("viewCount") or 0), int(ad.get("tapCount") or 0)
+    seen = (f" So far it has {views:,} view{'' if views == 1 else 's'} and "
+            f"{taps:,} tap{'' if taps == 1 else 's'}.") if views else ""
+    text = (f"Hello {ad.get('name') or ''},\n\n"
+            f"Your eabu ad \"{title}\" shows until {ends_on}.{seen}\n\n"
+            f"To keep it up, renew it for free: open eabu, tap Menu, then My Ad, then Renew for free. "
+            f"There is no charge, now or later.\n\n"
+            f"If you don't need it any more, there's nothing to do. It will stop showing on that date.\n\n"
+            f"Questions? Just reply to this email.\n\n"
+            f"Thank you for being on eabu.")
+    ses.send_email(
+        Source=SENDER,
+        Destination={"ToAddresses": [ad["email"]]},
+        ReplyToAddresses=[CONTACT],
+        Message={"Subject": {"Data": f"Keep your eabu ad running, free (it ends {ends_on})"},
+                 "Body": {"Text": {"Data": text}}})
+
+
 def lambda_handler(event, context, now=None):
     now = now or int(datetime.now(timezone.utc).timestamp())
     sent = hidden = failed = 0
@@ -79,9 +103,10 @@ def lambda_handler(event, context, now=None):
                 continue
             due = now < paid_through <= now + REMIND_DAYS * DAY
             already = int(ad.get("reminderSentFor") or 0) == paid_through
-            if due and not already and ad.get("autoRenew") is not False and ad.get("email"):
+            free = apple_iap.ADS_FREE and ad.get("freeAd") is True
+            if due and not already and ad.get("email") and (free or ad.get("autoRenew") is not False):
                 renews_on = datetime.fromtimestamp(paid_through, timezone.utc).strftime("%B %-d, %Y")
-                _email(ad, renews_on)
+                (_free_email if free else _email)(ad, renews_on)
                 table.update_item(Key=key, UpdateExpression="SET reminderSentFor = :p",
                                   ExpressionAttributeValues={":p": paid_through})
                 sent += 1

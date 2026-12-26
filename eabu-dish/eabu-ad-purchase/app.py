@@ -79,6 +79,34 @@ def _my_ad(event):
                 "appAccountToken": apple_iap.account_token(user_id)})
 
 
+def _renew(caller):
+    """My Ad's "Renew for free": the caller's running ad, else their newest, runs FREE_AD_DAYS from now
+    (so renewing twice doesn't add up). One an admin removed stays down."""
+    if not apple_iap.ADS_FREE:
+        return helpers._response(403, {"msg": "Free renewal isn't available"})
+    ads = _paid_ads_of(caller)
+    ad = next((a for a in ads if a.get("status") == apple_iap.PAID_STATUS), ads[0] if ads else None)
+    if ad is None:
+        return helpers._response(404, {"msg": "Ad not found"})
+    now = datetime.now(timezone.utc)
+    paid_through = int(now.timestamp()) + apple_iap.FREE_AD_DAYS * 86400
+    try:
+        table.update_item(
+            Key={"zipcode": ad["zipcode"], "ID": ad["ID"]},
+            UpdateExpression="SET #s = :live, paidThrough = :p, freeAd = :t, autoRenew = :f, renewedAt = :now",
+            ConditionExpression="#s IN (:live, :ended)",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":live": apple_iap.PAID_STATUS, ":ended": apple_iap.EXPIRED_STATUS,
+                                       ":p": paid_through, ":t": True, ":f": False, ":now": now.isoformat()})
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+        return helpers._response(403, {"msg": "This ad can't be renewed. Contact contact@eabu.net."})
+    logger.info("Ad %s renewed until %s", ad["ID"], paid_through)
+    return _ok({"ID": ad["ID"], "zipcode": ad["zipcode"], "status": apple_iap.PAID_STATUS,
+                "paidThrough": paid_through})
+
+
 def _purchase(event):
     caller = helpers.get_caller_id(event)
     if caller is None:
@@ -87,6 +115,8 @@ def _purchase(event):
         payload = helpers._parse_body(event)
     except ValueError:
         return helpers._response(400, {"msg": "Invalid JSON"})
+    if payload.get("action") == "renew":
+        return _renew(caller)
     signed = payload.get("signedTransaction")
     if not isinstance(signed, str) or not signed or len(signed) > MAX_JWS_LENGTH:
         return helpers._response(400, {"msg": "signedTransaction is required"})
