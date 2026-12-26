@@ -31,7 +31,7 @@ table = boto3.resource("dynamodb", region_name=os.environ.get("REGION_NAME", "us
 
 MY_AD_FIELDS = ("ID", "zipcode", "status", "title", "subtitle", "description", "url",
                 "paidThrough", "autoRenew", "createdAt", "freeAd", "picture1", "picture2", "picture3", "picture4",
-                "coverSlot")
+                "coverSlot", "viewCount", "tapCount")
 MAX_JWS_LENGTH = 20000
 REMOVED_STATUS = "removed"   # set by an admin to take a paid ad down
 
@@ -69,6 +69,8 @@ def _my_ad(event):
     ad = (live or ads or [None])[0]
     mine = {k: ad[k] for k in MY_AD_FIELDS if k in ad} if ad else None
     if mine:
+        mine.setdefault("viewCount", 0)   # counted by eabu-advertisement-get (POST /ad-stats)
+        mine.setdefault("tapCount", 0)
         helpers.attach_picture_urls([mine], helpers.AD_PICTURE_CATEGORY)
     return _ok({"ad": mine,
                 # The app's name for "the next ad is free"; always true while ADS_FREE.

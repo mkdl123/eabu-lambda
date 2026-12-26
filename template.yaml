@@ -1503,6 +1503,8 @@ Resources:
             - Effect: Allow
               Action:
                 - dynamodb:Query
+                - dynamodb:GetItem      # POST /ad-stats: is the ad live, and whose is it
+                - dynamodb:UpdateItem   # its viewCount / tapCount
               Resource:
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${AdTableName}'
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${Region}:${AWS::AccountId}:table/${AdTableName}/index/*'

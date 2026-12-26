@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -8,6 +9,7 @@ from my_utils import helpers
 import boto3
 
 from boto3.dynamodb.conditions import Attr, Key
+from botocore.exceptions import ClientError
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -16,9 +18,19 @@ logger.setLevel(logging.INFO)
 table = boto3.resource("dynamodb", region_name=os.environ.get("REGION_NAME", "us-east-1")).Table(
     os.environ.get("AD_TABLE_NAME", "eabu-advertisement"))
 
-# Only these fields are public. The submitter's name, email, phone and address never are.
+# Only these fields are public. The submitter's name, phone and address never are; the email only
+# as _contact below allows.
 PUBLIC_AD_FIELDS = ("ID", "zipcode", "status", "country", "title", "subtitle", "url", "description", "createdAt",
                     "picture1", "picture2", "picture3", "picture4", "coverSlot")
+
+
+def _contact(ad, signed_in):
+    """How customers reach an ad with no website: the advertiser's verified email, for signed-in users
+    only, if the advertiser posted from an app whose form said it is shown (showEmail, build 136+).
+    Guests get contactHidden, so the app can ask them to sign up."""
+    if ad.get("showEmail") is not True or ad.get("url") or not ad.get("email"):
+        return {}
+    return {"email": ad["email"]} if signed_in else {"contactHidden": True}
 
 
 def _public_statuses():
@@ -207,9 +219,95 @@ def decimal_serializer(obj):
     raise TypeError("Object of type {} is not JSON serializable".format(type(obj).__name__))
 
 
+# ---------------------------------------------------------------------------
+# Views and taps (POST /ad-stats signed in, POST /guest/ad-stats before sign-up), shown to the
+# advertiser under My Ad. The app reports an ad once it has really been on screen, and each tap.
+# A person counts once per ad, kind and UTC day; the advertiser's own visits don't count. Totals
+# live on the ad's row (viewCount, tapCount), so they go with it. "Once a day" is a marker row in
+# eabu-rate-limit keyed by a hash of day + caller (User Id, or IP for a guest) + ad that deletes
+# itself after 2 days: who saw which ad is never stored.
+# ---------------------------------------------------------------------------
+STAT_FIELDS = {"view": "viewCount", "tap": "tapCount"}
+MAX_STAT_EVENTS = 20
+
+
+def _first_today(day, ts, ident, kind, zipcode, ad_id):
+    digest = hashlib.sha256(f"{day}|{ident}|{kind}|{zipcode}|{ad_id}".encode()).hexdigest()[:32]
+    try:
+        helpers._rate_limit_table().update_item(
+            Key={"key": f"adseen#{digest}"},
+            UpdateExpression="SET expiresAt = :exp",
+            ConditionExpression="attribute_not_exists(#k)",
+            ExpressionAttributeNames={"#k": "key"},
+            ExpressionAttributeValues={":exp": ts + 2 * 86400})
+        return True
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
+def _count_event(item, caller, ident, now):
+    """Count one {zipcode, ID, type}; True if it counted. Anything malformed is ignored."""
+    if not isinstance(item, dict):
+        return False
+    kind, zipcode = item.get("type"), str(item.get("zipcode") or "").strip()[:10]
+    field = STAT_FIELDS.get(kind) if isinstance(kind, str) else None
+    raw_id = str(item.get("ID") or "")
+    if not field or not zipcode or not (raw_id.isascii() and raw_id.isdigit() and len(raw_id) <= 12):
+        return False
+    key = {"zipcode": zipcode, "ID": int(raw_id)}
+    ad = table.get_item(Key=key).get("Item")
+    if not ad or str(ad.get("status") or "").lower() not in _public_statuses():
+        return False
+    if caller and str(ad.get("ownerUserId") or "").lower() == caller.lower():
+        return False
+    if not _first_today(now.strftime("%Y-%m-%d"), int(now.timestamp()), ident, kind, zipcode, raw_id):
+        return False
+    try:
+        table.update_item(Key=key, UpdateExpression="ADD #f :one",
+                          ConditionExpression="attribute_exists(ID)",  # never bring a deleted ad back
+                          ExpressionAttributeNames={"#f": field}, ExpressionAttributeValues={":one": 1})
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True
+
+
+def _record_stats(event):
+    caller = helpers.get_caller_id(event)
+    if helpers.is_guest_route(event):
+        caller, ident = None, f"ip#{helpers.source_ip(event)}"
+    elif caller:
+        ident = f"user#{caller.lower()}"
+    else:
+        return helpers._response(401, {"msg": "Unauthorized"})
+    try:
+        events = helpers._parse_body(event).get("events")
+    except (ValueError, AttributeError):
+        events = None
+    if not isinstance(events, list):
+        return helpers._response(400, {"msg": "events must be a list"})
+    now = datetime.now(timezone.utc)
+    counted = 0
+    for item in events[:MAX_STAT_EVENTS]:
+        try:
+            counted += _count_event(item, caller, ident, now)
+        except Exception:  # noqa: BLE001 - a missed count must never bother the person browsing
+            logger.exception("Ad count failed")
+    return helpers._response(200, {"counted": counted})
+
+
 @helpers.cors
 @helpers.rate_limited
 def lambda_handler(event, context):
+    if str(event.get("httpMethod") or "").upper() == "POST":
+        return _record_stats(event)
+    return _list_ads(event, context)
+
+
+def _list_ads(event, context):
     # GET /guest/ads?zip= (public, before sign-up) lists the active ads, the same as /eabu-ad/active.
     status = 'active' if helpers.is_guest_route(event) else (event.get('pathParameters') or {}).get('status')
 
@@ -241,9 +339,10 @@ def lambda_handler(event, context):
         if viewer_country:
             paid = [i for i in paid if helpers.country_of_zip(i.get('zipcode')) == viewer_country]
         free = [i for i in found if i.get('paid') is not True]
-        national = [{**{k: i[k] for k in PUBLIC_AD_FIELDS if k in i}, 'nationwide': True}
+        signed_in = bool(helpers.get_caller_id(event)) and not helpers.is_guest_route(event)
+        national = [{**{k: i[k] for k in PUBLIC_AD_FIELDS if k in i}, **_contact(i, signed_in), 'nationwide': True}
                     for i in paid if int(i.get('paidThrough') or 0) > now]
-        items = [{k: i[k] for k in PUBLIC_AD_FIELDS if k in i} for i in free]
+        items = [{**{k: i[k] for k in PUBLIC_AD_FIELDS if k in i}, **_contact(i, signed_in)} for i in free]
         if zip_code:
             items = helpers.within_miles(zip_code, items)
         items = national + items

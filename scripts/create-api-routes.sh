@@ -75,6 +75,8 @@ ROUTES=(
   "GET /guest/feed EabuFavouritesFunction"
   "GET /guest/discovered EabuDiscoveredFunction"
   "GET /guest/ads EabuAdvertisement"
+  "POST /ad-stats EabuAdvertisement"
+  "POST /guest/ad-stats EabuAdvertisement"
   "GET /guest/zip EabuFavouritesFunction"
   "GET /guest/demand EabuFavouritesFunction"
   "GET /guest/nearby-places EabuFavouritesFunction"
@@ -97,6 +99,7 @@ PUBLIC_ROUTES=(
   "GET /guest/feed"              # 1.9 browsing before sign-up: no contact details, limited per IP
   "GET /guest/discovered"
   "GET /guest/ads"
+  "POST /guest/ad-stats"         # ad views and taps by guests: once a day per IP and ad, totals only
   "GET /guest/community"         # From our community cards: no contact email, limited per IP
   "GET /guest/zip"               # Use my location before sign-up: position -> nearest ZIP
   "GET /guest/demand"            # guest Home card: count of buyer requests nearby (counts only)

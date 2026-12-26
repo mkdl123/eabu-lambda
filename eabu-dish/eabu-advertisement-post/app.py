@@ -129,6 +129,8 @@ def lambda_handler(event, context):
     }
     if caller:
         item["ownerUserId"] = caller
+    if payload.get("showEmail") is True:
+        item["showEmail"] = True  # the form told them signed-in customers see the email
     if paid:
         # Shown everywhere once Apple confirms payment (eabu-ad-purchase); until then hidden.
         item.update(status=AWAITING_PAYMENT, paid=True, scope="national")
