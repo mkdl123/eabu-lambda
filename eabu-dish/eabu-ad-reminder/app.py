@@ -70,7 +70,7 @@ def _free_email(ad, ends_on):
     text = (f"Hello {ad.get('name') or ''},\n\n"
             f"Your eabu ad \"{title}\" shows until {ends_on}.{seen}\n\n"
             f"To keep it up, renew it for free: open eabu, tap Menu, then My Ad, then Renew for free. "
-            f"There is no charge, now or later.\n\n"
+            f"There is no charge.\n\n"
             f"If you don't need it any more, there's nothing to do. It will stop showing on that date.\n\n"
             f"Questions? Just reply to this email.\n\n"
             f"Thank you for being on eabu.")
